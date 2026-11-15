@@ -99,9 +99,11 @@ bool series_table::refresh(row& r, const series_catalogue& catalogue) {
     const auto listed_before = r.info.listed;
     if (const auto* listed = catalogue.row_of(r.series_id)) {
         const auto moved = r.info.uri != listed->uri
-            || r.info.party_id != listed->party_id;
+            || r.info.party_id != listed->party_id
+            || r.info.provider_code != listed->provider_code;
         r.info.uri = listed->uri;
         r.info.party_id = listed->party_id;
+        r.info.provider_code = listed->provider_code;
         r.info.tenor = listed->tenor;
         r.info.curve_key = listed->curve_key;
         r.info.listed = true;

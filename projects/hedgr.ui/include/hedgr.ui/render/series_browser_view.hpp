@@ -117,6 +117,19 @@ HEDGR_UI_EXPORT bool update_series_browser_view(series_browser_view& view,
     const series_browser_query& query,
     const std::vector<hedgr::model::domain::market_instrument>& instruments);
 
+/**
+ * @brief The series an instrument is opened through, or empty when it names none.
+ *
+ * A screen that shows a price opens the deployment's price and never its
+ * definition: a reference provider publishes what an instrument is and has no
+ * market to plot, and opening it is what produced a chart the party may not
+ * even read. So a source with data that is not stale wins, then any source
+ * with data that is not a reference, then any source that is not a reference,
+ * and a reference one only when it is all the deployment names.
+ */
+[[nodiscard]] HEDGR_UI_EXPORT std::string_view
+opening_source_of(const hedgr::model::domain::market_instrument& instrument);
+
 /** @brief The name a curve is listed under. */
 [[nodiscard]] inline const std::string& curve_label_of(
     const hedgr::model::domain::market_series_row& row) {

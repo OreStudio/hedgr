@@ -43,6 +43,7 @@
 #include "ores.marketdata.api/messaging/published_curves_operations_protocol.hpp"
 #include "ores.marketdata.api/messaging/operations_protocol.hpp"
 #include "ores.marketdata.api/messaging/provider_protocol.hpp"
+#include "ores.marketdata.api/messaging/feed_protocol.hpp"
 #include "ores.refdata.api/messaging/crm_topology_config_protocol.hpp"
 #include "ores.refdata.api/messaging/currency_pair_convention_protocol.hpp"
 #include "ores.refdata.api/messaging/fx_vol_surface_blueprint_protocol.hpp"
@@ -2087,6 +2088,68 @@ session_client::list_providers() const {
     } catch (...) {
         BOOST_LOG_SEV(lg(), ores::logging::warn)
             << "The market provider read failed for an unnamed reason";
+        return transport_failure();
+    }
+}
+
+result<std::vector<hedgr::model::domain::market_feed_row>>
+session_client::list_feeds() const {
+    if (!is_connected()) {
+        return fail(session_errc::closed,
+            "a feed read needs an open connection to the instance");
+    }
+    if (!is_authenticated()) {
+        return fail(session_errc::not_authenticated,
+            "a feed read needs a signed-in session");
+    }
+
+    using ores::marketdata::messaging::list_feeds_request;
+    using ores::marketdata::messaging::list_feeds_response;
+
+    try {
+        std::vector<hedgr::model::domain::market_feed_row> rows;
+        std::uint32_t offset = 0;
+        for (;;) {
+            list_feeds_request request{};
+            request.offset = offset;
+            request.limit = 100;
+            const auto answer =
+                ores::nats::service::authenticated_request_and_decode<
+                    list_feeds_response>(client(),
+                    list_feeds_request::nats_subject, request,
+                    options_.request_timeout);
+            if (!answer) {
+                return fail(session_errc::protocol_error,
+                    "the feed answer could not be decoded");
+            }
+            if (answer->result.outcome != ores::utility::domain::outcome::ok) {
+                return fail(session_errc::read_refused,
+                    answer->result.message.empty()
+                        ? std::string("the deployment refused the feeds")
+                        : answer->result.message);
+            }
+            for (const auto& feed : answer->feeds) {
+                rows.push_back(hedgr::model::domain::market_feed_row{
+                    .name = feed.name,
+                    .publisher_code = feed.publisher_code,
+                    .service = feed.service,
+                    .is_default = feed.is_default});
+            }
+            offset += static_cast<std::uint32_t>(answer->feeds.size());
+            if (answer->feeds.empty() || rows.size() >= answer->total)
+                break;
+        }
+        BOOST_LOG_SEV(lg(), ores::logging::info)
+            << "Read " << rows.size() << " market feeds on '"
+            << options_.subject_prefix << "'";
+        return rows;
+    } catch (const std::exception& e) {
+        BOOST_LOG_SEV(lg(), ores::logging::warn)
+            << "The market feed read failed: " << e.what();
+        return transport_failure(e);
+    } catch (...) {
+        BOOST_LOG_SEV(lg(), ores::logging::warn)
+            << "The market feed read failed for an unnamed reason";
         return transport_failure();
     }
 }

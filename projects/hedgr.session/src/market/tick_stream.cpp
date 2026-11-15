@@ -77,7 +77,9 @@ std::optional<tick> decode_tick(const std::vector<std::byte>& payload,
     auto series_uri = canonical_series_uri(decoded->oresmd_uri);
     if (!series_uri)
         return std::nullopt;
-    return tick{.series_uri = std::move(*series_uri), .at_ns = at_ns,
+    return tick{.series_uri = std::move(*series_uri),
+        .source = decoded->source,
+        .at_ns = at_ns,
         .value = value};
 }
 

@@ -26,6 +26,31 @@
 
 namespace hedgr::ui::render {
 
+namespace domain = hedgr::model::domain;
+
+std::string_view opening_source_of(const domain::market_instrument& instrument) {
+    const domain::instrument_source* observed = nullptr;
+    const domain::instrument_source* priced = nullptr;
+    for (const auto& source : instrument.sources) {
+        if (domain::is_reference_source(source))
+            continue;
+        if (priced == nullptr)
+            priced = &source;
+        if (source.as_of_ns == 0)
+            continue;
+        if (!source.stale)
+            return source.series_id;
+        if (observed == nullptr)
+            observed = &source;
+    }
+    if (observed != nullptr)
+        return observed->series_id;
+    if (priced != nullptr)
+        return priced->series_id;
+    return instrument.sources.empty() ? std::string_view{}
+                                      : instrument.sources.front().series_id;
+}
+
 int tenor_rank(std::string_view tenor) {
     if (tenor.empty())
         return 0;

@@ -554,6 +554,23 @@ void session_actor::run() {
     }
 
     stream = make_stream();
+
+    /*
+     * The producers behind the party's ticks. A tick names the producer that
+     * observed it and a series belongs to a provider, so this mapping is what
+     * keeps two publishers' values out of one chart: the same datum URI is
+     * republished for every producer that feeds it. A failed read leaves the
+     * routing on the URI alone and says why.
+     */
+    if (const auto feeds = link.list_feeds(); feeds) {
+        sink_->set_feeds(*feeds);
+    } else {
+        BOOST_LOG_SEV(lg(), ores::logging::warn)
+            << "The market feed read failed, so live ticks are routed by "
+               "series URI alone and two publishers on one URI will "
+               "interleave: " << transport::describe(feeds.error());
+    }
+
     bool session_failed = false;
     {
         /*

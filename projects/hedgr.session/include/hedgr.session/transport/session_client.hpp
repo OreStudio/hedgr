@@ -812,6 +812,20 @@ public:
     list_providers() const;
 
     /**
+     * @brief Reads every feed, with the provider whose ids it carries.
+     *
+     * Pages `marketdata.v1.feeds.list` until the deployment's total is reached.
+     * A tick names the producer that observed it, and a series belongs to a
+     * provider, so this is the join that tells one publisher's ticks from
+     * another's on a datum URI both of them write to.
+     *
+     * @pre the session is authenticated.
+     * @return the feeds, or why they could not be read.
+     */
+    [[nodiscard]] result<std::vector<hedgr::model::domain::market_feed_row>>
+    list_feeds() const;
+
+    /**
      * @brief Reads the ticks of one span of one series, in one call.
      *
      * Calls the history call with the span half open: a tick at @p from_ns is

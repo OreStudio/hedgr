@@ -176,6 +176,11 @@ public:
         std::vector<hedgr::model::domain::market_provider_row>>
     list_providers() const = 0;
 
+    /** @brief Every feed, with the provider whose ids it carries. */
+    [[nodiscard]] virtual result<
+        std::vector<hedgr::model::domain::market_feed_row>>
+    list_feeds() const = 0;
+
     /**
      * @brief The instrument catalogue this session may see.
      *
@@ -361,6 +366,12 @@ public:
         std::vector<hedgr::model::domain::market_provider_row>>
     list_providers() const override {
         return client_.list_providers();
+    }
+
+    [[nodiscard]] result<
+        std::vector<hedgr::model::domain::market_feed_row>>
+    list_feeds() const override {
+        return client_.list_feeds();
     }
 
     [[nodiscard]] result<std::vector<hedgr::model::domain::market_instrument>>

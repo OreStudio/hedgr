@@ -73,6 +73,64 @@ only source is a vendor with no observations; the instrument is stale because
 every source is. Whether that is worth a badge is a design question, but the
 verdict is not one this client may recompute.
 
+## Which source a row opens
+
+A row is an instrument and an instrument has several sources, so opening one is
+a choice, not a lookup. `opening_source_of` makes it:
+
+1. a source with data that is not stale;
+2. any source with data that is not a reference;
+3. any source that is not a reference;
+4. a reference source — only when the deployment names nothing else.
+
+Only rule 4 is about the kind, and it exists because of what `EUR/USD` looks
+like on `bright_faraday` in the UK party:
+
+```
+EUR/USD/ore       kind=reference  as_of=2017-01-01  stale=1 → refused: not_subscribed
+EUR/USD/demo      kind=reference  as_of=0           stale=1 → 3987 points of noise
+EUR/USD/bloomberg kind=data_vendor as_of=0          stale=1 → 2150 points ≈ 1.17
+```
+
+Every source is stale; only one is a vendor; the one with an instant is a
+definition from nine years ago that the party may not read. Ranking by "has an
+instant" — which is what the first version did — opened the definition, so the
+chart showed a refusal instead of a price and the mini plot beside the row
+opened nothing at all. The instant is the weaker signal: a source can be current
+and still be a definition, and a vendor can be stale and still be the only
+series with a history.
+
+## One URI, two producers
+
+The live feed is one subject per *datum*, republished for every consumer, and
+**every producer that feeds a datum writes to it**
+
+```
+oresmd://fx/EUR?type=series&instrument=fx_spot&quote=rate&ccy=USD
+    from 'bloomberg-a' × 6   → 1.176124, 1.173808
+    from 'demo-a'      × 12  → 1.358619, 1.380403, 1.429133, 1.402004
+```
+
+A chart that matched ticks on the URI alone received both, so the plot jumped
+between two levels once a second, and the header's percentage was measured
+between one producer's first point and another's last. The fix is not in the
+plot: a tick names its producer (`market_tick::source`) and a series names its
+provider, so the client joins them through the deployment's feeds
+
+```
+feed 'bloomberg-a' -> provider 'bloomberg' (real_time) default
+feed 'demo-a'      -> provider 'demo'      (real_time) default
+```
+
+`session_client::list_feeds` reads them, `tick_sink::set_feeds` states the
+mapping, and a tick is bucketed only into the watched series whose provider its
+producer serves. A producer no feed names is dropped and counted, and a session
+whose feed read failed falls back to the URI alone and says so — an empty chart
+would be worse than a mixed one in that state.
+
+That also makes two providers' series of one instrument watchable at once, which
+the previous URI-keyed sink silently collapsed into one.
+
 ## How to run the probes
 
 Both need the live environment: URL, prefix, CA, client certificate, key,
@@ -82,6 +140,17 @@ principal and password.
 build/scripts/build-target.sh hedgr.session.tests
 hedgr.session.tests "[.live-instruments]"
 ```
+
+The feed probe takes the party as well, because the tick subject is party
+scoped:
+
+```
+HEDGR_LIVE_PARTY=<party uuid> hedgr.session.tests "[.live-feed]"
+```
+
+It prints the feeds and, for every series seen on the wire, how often each
+producer wrote to it. Two producers on one line is the condition the routing
+exists for.
 
 The suite is built against the OreStudio checkout that carries these operations;
 see the note in `build/scripts/build-target.sh`.

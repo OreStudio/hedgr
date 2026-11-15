@@ -235,8 +235,9 @@ void market_feed::reconcile(market_stream_entry& entry,
                 << *canonical << "' in party '" << info->party_id << "'";
         }
         watching.push_back(series);
-        targets.push_back(
-            {.series = series, .canonical_uri = std::move(*canonical)});
+        targets.push_back({.series = series,
+            .canonical_uri = std::move(*canonical),
+            .provider_code = info->provider_code});
     }
     if (!entry.stream)
         return;

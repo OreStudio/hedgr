@@ -240,6 +240,29 @@ struct market_provider_row final {
 }
 
 /**
+ * @brief One feed: a producer, and the provider whose ids it carries.
+ *
+ * A tick names the producer that observed it and nothing else. A series belongs
+ * to a provider, and one datum URI is republished for every producer that feeds
+ * it, so the two are only joinable through this row: `demo-a` and `bloomberg-a`
+ * both write to `oresmd://fx/EUR?...`, and without the join a chart of the
+ * vendor's series plots the demo's numbers between its own.
+ */
+struct market_feed_row final {
+    /** @brief The producer's name, the source a tick names, for example bloomberg-a. */
+    std::string name;
+
+    /** @brief The provider whose ids it carries, for example bloomberg. */
+    std::string publisher_code;
+
+    /** @brief What it offers: real_time, delayed, end_of_day, reference or historical. */
+    std::string service;
+
+    /** @brief Whether it is the provider's default feed, which a new route takes. */
+    bool is_default = false;
+};
+
+/**
  * @brief One axis of an instrument's shape, with its values in draw order.
  *
  * The field is an oresmd field code such as `tenor` or `strike_label`, never a

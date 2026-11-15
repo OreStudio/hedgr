@@ -31,21 +31,27 @@
  * real deployment.
  */
 
+#include "hedgr.session/market/tick_stream.hpp"
 #include "hedgr.session/transport/session_client.hpp"
 #include "hedgr.session/transport/session_error.hpp"
 #include "hedgr.session/transport/session_options.hpp"
 #include <catch2/catch_all.hpp>
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <set>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <string_view>
 #include "ores.nats/service/nats_connect_error.hpp"
 #include "ores.nats/service/session_expired_error.hpp"
+#include "ores.marketdata.api/messaging/operations_protocol.hpp"
 #include "ores.marketdata.api/messaging/fx_forward_operation_protocol.hpp"
 #include "ores.marketdata.api/messaging/fx_vol_surface_operation_protocol.hpp"
 #include "ores.nats/domain/wire_codec.hpp"
@@ -1192,6 +1198,172 @@ TEST_CASE("live ladder: what a currency's rate ladder answers",
         std::fflush(stdout);
     }
     session.disconnect();
+}
+
+/**
+ * @brief The raw ticks behind one FX chart, as the deployment sends them.
+ *
+ * "The spot plot looks weird" is a question about values, and values are what
+ * this prints for every source behind one pair: whether the read is refused, the
+ * coordinate it settled on, how many points it carried, and the first few with
+ * their instants. A source that reads is not always the one a screen opens.
+ *
+ *     HEDGR_LIVE_* hedgr.session.tests "[.live-fx-ticks]"
+ */
+TEST_CASE("live FX ticks: the values behind one pair's chart",
+    "[.live-fx-ticks]") {
+    const auto* url = std::getenv("HEDGR_LIVE_URL");
+    const auto* principal = std::getenv("HEDGR_LIVE_PRINCIPAL");
+    const auto* password = std::getenv("HEDGR_LIVE_PASSWORD");
+    REQUIRE(url != nullptr);
+    REQUIRE(principal != nullptr);
+    REQUIRE(password != nullptr);
+
+    session_options options;
+    options.nats_url = url;
+    if (const auto* prefix = std::getenv("HEDGR_LIVE_PREFIX"))
+        options.subject_prefix = prefix;
+    options.wire_format = "msgpack";
+    if (const auto* ca = std::getenv("HEDGR_LIVE_CA"))
+        options.tls_ca = ca;
+    if (const auto* cert = std::getenv("HEDGR_LIVE_CERT"))
+        options.tls_cert = cert;
+    if (const auto* key = std::getenv("HEDGR_LIVE_KEY"))
+        options.tls_key = key;
+    options.request_timeout = std::chrono::seconds{120};
+
+    session_client session(options);
+    REQUIRE(session.connect());
+    REQUIRE(session.authenticate(principal, password).has_value());
+    if (const auto* party = std::getenv("HEDGR_LIVE_PARTY"))
+        REQUIRE(session.switch_party(party).has_value());
+    std::printf("acting as party %s\n", session.account().party_id.c_str());
+
+    const auto instruments = session.list_instruments();
+    REQUIRE(instruments.has_value());
+    for (const auto& instrument : *instruments) {
+        if (instrument.kind != "pair" || instrument.name != "EUR/USD")
+            continue;
+        for (const auto& source : instrument.sources) {
+            const auto read
+                = session.market_series_points(source.series_id, {});
+            std::printf("  %s/%s kind=%s as_of=%lld age=%llds stale=%d "
+                        "series=%s -> ",
+                instrument.name.c_str(), source.provider_code.c_str(),
+                source.provider_kind.c_str(),
+                static_cast<long long>(source.as_of_ns),
+                static_cast<long long>(source.age_seconds),
+                source.stale ? 1 : 0, source.series_id.c_str());
+            if (!read) {
+                std::printf("%s (%s)\n", read.error().message.c_str(),
+                    read.error().detail.c_str());
+                continue;
+            }
+            std::printf("coordinate='%s' of %zu, %zu points, %zu ticks\n",
+                read->coordinate.c_str(), read->coordinates,
+                read->points.size(), read->ticks);
+            for (std::size_t i = 0; i < read->points.size() && i < 8; ++i)
+                std::printf("    at=%lld value=%.6f\n",
+                    static_cast<long long>(read->points[i].at_ns),
+                    read->points[i].value);
+        }
+        std::fflush(stdout);
+        break;
+    }
+    session.disconnect();
+}
+
+/**
+ * @brief Which producers write to which series, and which provider each serves.
+ *
+ * The live feed is one subject per datum read for every consumer, and every
+ * producer that feeds a datum writes to it, so one chart of one series is fed
+ * by several producers unless the client joins the tick's producer to the
+ * series' provider through the deployment's feeds. This prints both sides of
+ * that join: the feeds, and the producers actually seen on the wire.
+ *
+ *     HEDGR_LIVE_PARTY=<uuid> HEDGR_LIVE_* hedgr.session.tests "[.live-feed]"
+ */
+TEST_CASE("live feed: the ticks the deployment streams, by series",
+    "[.live-feed]") {
+    const auto* url = std::getenv("HEDGR_LIVE_URL");
+    const auto* principal = std::getenv("HEDGR_LIVE_PRINCIPAL");
+    const auto* password = std::getenv("HEDGR_LIVE_PASSWORD");
+    REQUIRE(url != nullptr);
+    REQUIRE(principal != nullptr);
+    REQUIRE(password != nullptr);
+
+    session_options options;
+    options.nats_url = url;
+    if (const auto* prefix = std::getenv("HEDGR_LIVE_PREFIX"))
+        options.subject_prefix = prefix;
+    options.wire_format = "msgpack";
+    if (const auto* ca = std::getenv("HEDGR_LIVE_CA"))
+        options.tls_ca = ca;
+    if (const auto* cert = std::getenv("HEDGR_LIVE_CERT"))
+        options.tls_cert = cert;
+    if (const auto* key = std::getenv("HEDGR_LIVE_KEY"))
+        options.tls_key = key;
+    options.request_timeout = std::chrono::seconds{120};
+
+    session_client client(options);
+    REQUIRE(client.connect());
+    REQUIRE(client.authenticate(principal, password).has_value());
+    if (const auto* party = std::getenv("HEDGR_LIVE_PARTY"))
+        REQUIRE(client.switch_party(party).has_value());
+    const auto account = client.account();
+    std::printf("party %s tenant %s\n", account.party_id.c_str(),
+        account.tenant_id.c_str());
+
+    if (const auto feeds = client.list_feeds(); feeds) {
+        std::printf("%zu feeds\n", feeds->size());
+        for (const auto& feed : *feeds)
+            std::printf("  feed '%s' -> provider '%s' (%s)%s\n",
+                feed.name.c_str(), feed.publisher_code.c_str(),
+                feed.service.c_str(), feed.is_default ? " default" : "");
+    } else {
+        std::printf("feeds failed: %s (%s)\n", feeds.error().message.c_str(),
+            feeds.error().detail.c_str());
+    }
+
+    const auto* override_subject = std::getenv("HEDGR_LIVE_SUBJECT");
+    const auto suffix = override_subject != nullptr
+        ? std::string{override_subject}
+        : std::format("marketdata.v1.ops.market_tick.{}.{}.>",
+              account.tenant_id, account.party_id);
+    std::printf("subscribing to '%s'\n", suffix.c_str());
+    std::mutex mu;
+    std::map<std::string, std::map<std::string, int>> ticks_by_uri_and_source;
+    std::atomic<int> raw{0};
+    auto subscription = client.subscribe(suffix,
+        [&](ores::nats::message msg) {
+            raw.fetch_add(1, std::memory_order_relaxed);
+            auto tick = hedgr::session::market::decode_tick(msg.data);
+            if (!tick)
+                return;
+            std::lock_guard lock(mu);
+            ++ticks_by_uri_and_source[tick->series_uri][tick->source];
+        });
+
+    const auto* seconds = std::getenv("HEDGR_LIVE_FEED_SECONDS");
+    std::this_thread::sleep_for(std::chrono::milliseconds(
+        static_cast<long>((seconds != nullptr ? std::atof(seconds) : 6.0)
+            * 1000.0)));
+
+    std::lock_guard lock(mu);
+    std::printf("%d messages, %zu series\n", raw.load(),
+        ticks_by_uri_and_source.size());
+    /*
+     * One URI, several producers: that is what the routing has to separate, and
+     * a producer listed here that no feed named is a tick no provider owns.
+     */
+    for (const auto& [uri, sources] : ticks_by_uri_and_source) {
+        std::printf("%s\n", uri.c_str());
+        for (const auto& [source, count] : sources)
+            std::printf("    from '%s' × %d\n", source.c_str(), count);
+    }
+    std::fflush(stdout);
+    client.disconnect();
 }
 
 /**

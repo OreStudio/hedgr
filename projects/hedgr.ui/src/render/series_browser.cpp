@@ -52,6 +52,7 @@ namespace theme = hedgr::ui::theme;
 
 using hedgr::model::command::command;
 using hedgr::model::command::command_kind;
+using hedgr::ui::render::opening_source_of;
 using hedgr::ui::render::render_input;
 using hedgr::ui::render::window_ui_state;
 
@@ -108,25 +109,18 @@ void draw_row_name(std::string_view name, ImTextureID base_texture,
 /**
  * @brief The source an instrument is opened through, or nullptr.
  *
- * The first source with data that is not stale, because that is the price a
- * person expects to read; failing that any source with data, since a stale
- * price is still the instrument's own; failing that the first source at all, so
- * an instrument whose providers have never been observed still opens.
+ * The choice itself lives with the browser's other selection rules; this only
+ * turns the chosen series back into the source the caller draws.
  */
 [[nodiscard]] const domain::instrument_source* opening_source(
     const domain::market_instrument& instrument) {
-    const domain::instrument_source* observed = nullptr;
-    for (const auto& source : instrument.sources) {
-        if (source.as_of_ns == 0)
-            continue;
-        if (!source.stale)
+    const auto series = opening_source_of(instrument);
+    if (series.empty())
+        return nullptr;
+    for (const auto& source : instrument.sources)
+        if (source.series_id == series)
             return &source;
-        if (observed == nullptr)
-            observed = &source;
-    }
-    if (observed != nullptr)
-        return observed;
-    return instrument.sources.empty() ? nullptr : &instrument.sources.front();
+    return nullptr;
 }
 
 /**

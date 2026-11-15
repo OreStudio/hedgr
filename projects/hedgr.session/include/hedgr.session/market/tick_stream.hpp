@@ -51,6 +51,17 @@ struct tick final {
     /** @brief The series the observed quote belongs to, canonical. */
     std::string series_uri;
 
+    /**
+     * @brief The producer that observed it, as the tick states it.
+     *
+     * One datum URI is republished for every consumer, and every producer that
+     * feeds a series writes to it, so this is what tells one publisher's
+     * observations from another's. A series belongs to one provider, and the
+     * deployment's feeds say which producer serves which provider, so a reader
+     * matches this against that mapping rather than plotting both together.
+     */
+    std::string source;
+
     /** @brief The observation time, nanoseconds since the Unix epoch. */
     std::int64_t at_ns = 0;
 

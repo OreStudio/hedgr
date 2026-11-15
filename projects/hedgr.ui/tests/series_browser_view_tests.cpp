@@ -21,6 +21,7 @@
 #include "hedgr.model/domain/market.hpp"
 #include "hedgr.ui/render/series_browser_view.hpp"
 #include <catch2/catch_all.hpp>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -362,4 +363,68 @@ TEST_CASE("a curve of one series is one rung, honestly", "[curve]") {
     /* Nothing varies, so the rung is the series' own tenor, not a guess. */
     CHECK(group.field.empty());
     CHECK(group.rungs == std::vector<std::string>{"1D"});
+}
+
+TEST_CASE("an instrument opens through its price and never its definition",
+    "[browser][source]") {
+    /*
+     * EUR/USD as bright_faraday answers it in the UK party: a bloomberg series
+     * that reads, and two reference ones - `ore` from 2017, which the party may
+     * not read at all, and `demo`, which publishes noise under a reference
+     * provider's name. All three are stale by the server's own verdict, and the
+     * vendor is the only one that is not a definition. The reference source
+     * with an instant was opened, because it was the only one carrying one.
+     */
+    auto pair = instrument("eurusd", "pair", "EUR/USD", {}, "EUR", "USD", {});
+    pair.sources = {
+        domain::instrument_source{.provider_code = "ore",
+            .provider_kind = "reference",
+            .series_id = "s-definition",
+            .as_of_ns = 1483056000000000000,
+            .age_seconds = 311646221,
+            .stale = true},
+        domain::instrument_source{.provider_code = "demo",
+            .provider_kind = "reference",
+            .series_id = "s-demo",
+            .as_of_ns = 0,
+            .age_seconds = 0,
+            .stale = true},
+        domain::instrument_source{.provider_code = "bloomberg",
+            .provider_kind = "data_vendor",
+            .series_id = "s-vendor",
+            .as_of_ns = 0,
+            .age_seconds = 0,
+            .stale = true}};
+    CHECK(render::opening_source_of(pair) == "s-vendor");
+
+    /* The order the sources arrive in does not decide it. */
+    std::ranges::reverse(pair.sources);
+    CHECK(render::opening_source_of(pair) == "s-vendor");
+
+    /* A reference source is the last answer, and only when it is all there is. */
+    pair.sources = {domain::instrument_source{.provider_code = "ore",
+        .provider_kind = "reference",
+        .series_id = "s-definition",
+        .as_of_ns = 1483056000000000000,
+        .age_seconds = 311646221,
+        .stale = true}};
+    CHECK(render::opening_source_of(pair) == "s-definition");
+
+    /* A fresh price beats a stale one, whichever order they arrive in. */
+    pair.sources = {
+        domain::instrument_source{.provider_code = "bloomberg",
+            .provider_kind = "data_vendor",
+            .series_id = "s-stale",
+            .as_of_ns = 1,
+            .stale = true},
+        domain::instrument_source{.provider_code = "lseg",
+            .provider_kind = "data_vendor",
+            .series_id = "s-fresh",
+            .as_of_ns = 2,
+            .stale = false}};
+    CHECK(render::opening_source_of(pair) == "s-fresh");
+
+    /* An instrument with no sources opens nothing rather than a guess. */
+    pair.sources.clear();
+    CHECK(render::opening_source_of(pair).empty());
 }

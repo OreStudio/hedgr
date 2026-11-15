@@ -71,6 +71,15 @@ struct series_info final {
     /** @brief The party that owns the series, or empty. */
     std::string party_id;
 
+    /**
+     * @brief The provider whose ids the series carries, or empty.
+     *
+     * A datum URI is republished for every producer that feeds it, and two
+     * providers can hold a series of the same instrument, so this is what a
+     * tick is matched against once its producer is known.
+     */
+    std::string provider_code;
+
     /** @brief The tenor the series carries, or empty. */
     std::string tenor;
 
