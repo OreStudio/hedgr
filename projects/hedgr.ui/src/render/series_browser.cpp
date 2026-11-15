@@ -330,6 +330,18 @@ void open_instrument(const render_input& input,
             << ") names no source series, so there is nothing to open";
         return;
     }
+    /*
+     * Which source, out of how many, and why that one. A row whose series the
+     * deployment refused or never observed is a question that is answered from
+     * this line alone, without a screenshot.
+     */
+    BOOST_LOG_SEV(lg(), ores::logging::info)
+        << "Instrument '" << instrument.name << "' (" << instrument.kind
+        << ") opens provider '" << source->provider_code << "' ("
+        << (domain::is_reference_source(*source) ? "reference" : "priced")
+        << (source->stale ? ", stale" : "") << ") series '"
+        << source->series_id << "' of " << instrument.sources.size()
+        << " sources";
 
     if (instrument.kind == "pair") {
         request_series_window(input, session, domain::window_kind::chart,
