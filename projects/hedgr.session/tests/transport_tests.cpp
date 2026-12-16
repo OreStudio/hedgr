@@ -51,6 +51,7 @@
 #include <string_view>
 #include "ores.nats/service/nats_connect_error.hpp"
 #include "ores.nats/service/session_expired_error.hpp"
+#include "ores.iam.api/messaging/tenant_protocol.hpp"
 #include "ores.marketdata.api/messaging/operations_protocol.hpp"
 #include "ores.marketdata.api/messaging/fx_forward_operation_protocol.hpp"
 #include "ores.marketdata.api/messaging/fx_vol_surface_operation_protocol.hpp"
@@ -1271,6 +1272,118 @@ TEST_CASE("live FX ticks: the values behind one pair's chart",
         break;
     }
     session.disconnect();
+}
+
+/**
+ * @brief Whether a deployment is provisioned enough for the live suites to mean
+ * anything.
+ *
+ * A live suite that fails on a deployment still bootstrapping, or one whose
+ * tenant was never set up, reports the deployment and not the client. This
+ * asks the deployment itself: out of bootstrap mode with a tenant, the
+ * signed-in login's tenant listed and active, a party to act as, and a
+ * catalogue with something in it.
+ *
+ *     HEDGR_LIVE_* hedgr.session.tests "[.live-provisioning]"
+ */
+TEST_CASE("live provisioning: the deployment is set up for the live suites",
+    "[.live-provisioning]") {
+    const auto* url = std::getenv("HEDGR_LIVE_URL");
+    const auto* principal = std::getenv("HEDGR_LIVE_PRINCIPAL");
+    const auto* password = std::getenv("HEDGR_LIVE_PASSWORD");
+    REQUIRE(url != nullptr);
+    REQUIRE(principal != nullptr);
+    REQUIRE(password != nullptr);
+
+    session_options options;
+    options.nats_url = url;
+    if (const auto* prefix = std::getenv("HEDGR_LIVE_PREFIX"))
+        options.subject_prefix = prefix;
+    options.wire_format = "msgpack";
+    if (const auto* ca = std::getenv("HEDGR_LIVE_CA"))
+        options.tls_ca = ca;
+    if (const auto* cert = std::getenv("HEDGR_LIVE_CERT"))
+        options.tls_cert = cert;
+    if (const auto* key = std::getenv("HEDGR_LIVE_KEY"))
+        options.tls_key = key;
+
+    session_client client(options);
+    REQUIRE(client.connect());
+
+    const auto bootstrap = client.bootstrap_status();
+    REQUIRE(bootstrap.has_value());
+    std::printf("bootstrap: mode=%d has_tenant=%d version='%s' '%s'\n",
+        bootstrap->is_in_bootstrap_mode ? 1 : 0, bootstrap->has_tenant ? 1 : 0,
+        bootstrap->version.c_str(), bootstrap->message.c_str());
+    CHECK_FALSE(bootstrap->is_in_bootstrap_mode);
+    CHECK(bootstrap->has_tenant);
+
+    const auto account = client.authenticate(principal, password);
+    REQUIRE(account.has_value());
+    std::printf("signed in as '%s': tenant %s, party %s ('%s'), %zu parties\n",
+        principal, account->tenant_id.c_str(), account->party_id.c_str(),
+        account->party_name.c_str(), account->parties.size());
+    CHECK_FALSE(account->tenant_id.empty());
+    CHECK_FALSE(account->party_id.empty());
+
+    const auto deployment = client.deployment();
+    REQUIRE(deployment.has_value());
+    std::printf("tenants: %llu total, %llu in service, %llu setting up, "
+                "%llu needing attention\n",
+        static_cast<unsigned long long>(deployment->tenant_total),
+        static_cast<unsigned long long>(deployment->in_service),
+        static_cast<unsigned long long>(deployment->setting_up),
+        static_cast<unsigned long long>(deployment->needing_attention));
+    const hedgr::session::transport::tenant_summary* own = nullptr;
+    for (const auto& tenant : deployment->tenants) {
+        std::printf("  tenant '%s' %s status=%s type=%s\n", tenant.name.c_str(),
+            tenant.id.c_str(), tenant.status.c_str(), tenant.type.c_str());
+        if (tenant.id == account->tenant_id)
+            own = &tenant;
+    }
+
+    /*
+     * A tenant's own administrator is not shown the roster, so the tenant is
+     * then read by the code its logins are qualified with.
+     */
+    std::string own_status = own != nullptr ? own->status : std::string{};
+    if (own == nullptr) {
+        const std::string_view login{principal};
+        const auto at = login.find('@');
+        REQUIRE(at != std::string_view::npos);
+        ores::iam::messaging::get_tenant_request request;
+        request.key.code = std::string{login.substr(at + 1)};
+        const ores::nats::wire_codec codec{ores::nats::wire_format::msgpack};
+        const auto encoded = codec.encode(request);
+        const auto answer = client.authenticated_request(
+            ores::iam::messaging::get_tenant_request::nats_subject,
+            std::string{reinterpret_cast<const char*>(encoded.data()),
+                encoded.size()});
+        REQUIRE(answer.has_value());
+        const auto decoded = codec.decode<ores::iam::messaging::get_tenant_response>(
+            std::span<const std::byte>{
+                reinterpret_cast<const std::byte*>(answer->data()),
+                answer->size()});
+        REQUIRE(decoded.has_value());
+        std::printf("tenant '%s' by code: outcome %s '%s'\n",
+            request.key.code.c_str(),
+            decoded->result.outcome == ores::utility::domain::outcome::ok
+                ? "ok" : "refused",
+            decoded->result.message.c_str());
+        REQUIRE(decoded->tenant.has_value());
+        std::printf("  tenant '%s' code=%s status=%s type=%s\n",
+            decoded->tenant->name.c_str(), decoded->tenant->code.c_str(),
+            decoded->tenant->status.c_str(), decoded->tenant->type.c_str());
+        own_status = decoded->tenant->status;
+    }
+    CHECK(own_status == "active");
+
+    const auto instruments = client.list_instruments({});
+    REQUIRE(instruments.has_value());
+    std::printf("catalogue: %zu instruments\n", instruments->size());
+    CHECK_FALSE(instruments->empty());
+    std::fflush(stdout);
+    client.disconnect();
 }
 
 /**
