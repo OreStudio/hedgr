@@ -445,6 +445,15 @@ struct window_ui_state final {
     /** @brief The volatility surface last chosen in the browser. */
     std::string market_selected_surface_id;
     std::string market_selected_surface_label;
+
+    /**
+     * @brief Why the instrument last double-clicked could not be opened.
+     *
+     * Drawn in the window that was clicked, beside the row, because a refusal
+     * said only in the log looks to the operator like a click that did nothing.
+     * Empty once an instrument opens.
+     */
+    std::string market_open_error;
 };
 
 /**

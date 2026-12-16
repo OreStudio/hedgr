@@ -348,11 +348,10 @@ TEST_CASE("live curve: the rungs a curve's series name", "[.live-curve-shape]") 
  *
  * The browser opens a curve instrument as the deployment's published curve
  * when the catalogue lists its source under the published curves, and
- * otherwise gathers the source's curve from the series catalogue and reads it
- * as a term structure. This replays that choice for each curve instrument -
- * the same catalogue read, the same source choice and the same grouping - and
- * issues the read the window would, so a refusal is seen here before a person
- * opens the row.
+ * otherwise refuses it in the window. This replays that choice for each curve
+ * instrument - the same catalogue read and the same source choice - and issues
+ * the read a published-curve window would, so a refusal, or a curve row the
+ * deployment never published, is seen here before a person opens the row.
  *
  *     ... HEDGR_LIVE_* ... hedgr.runtime.tests "[.live-market-curves]"
  */
@@ -398,10 +397,9 @@ TEST_CASE("live market window: what each curve instrument opens",
         = link.list_instruments(domain::instrument_filter{.kinds = {"curve"}});
     REQUIRE(instruments.has_value());
 
-    std::size_t published = 0;
-    std::size_t unlisted = 0;
-    std::size_t no_source = 0;
     std::size_t opened = 0;
+    std::size_t no_source = 0;
+    std::vector<std::string> not_published;
     std::map<std::string, std::vector<std::string>> refused;
     for (const auto& instrument : *instruments) {
         const auto series_id = hedgr::ui::render::opening_source_of(instrument);
@@ -409,56 +407,30 @@ TEST_CASE("live market window: what each curve instrument opens",
             ++no_source;
             continue;
         }
-        if (std::any_of(catalogue.published_curves.begin(),
-                catalogue.published_curves.end(), [&](const auto& curve) {
-                    return curve.series_id == series_id;
-                })) {
-            ++published;
-            continue;
-        }
-        const auto row = std::find_if(catalogue.series.begin(),
-            catalogue.series.end(),
-            [&](const auto& r) { return r.id == series_id; });
-        if (row == catalogue.series.end()) {
-            /*
-             * The browser opens this with no members, which the term-structure
-             * read takes as a published curve under the series id: a curve the
-             * published list does not name.
-             */
-            ++unlisted;
-            std::printf("  unlisted '%s' source %.*s\n", instrument.name.c_str(),
-                static_cast<int>(series_id.size()), series_id.data());
+        const auto curve = std::find_if(catalogue.published_curves.begin(),
+            catalogue.published_curves.end(),
+            [&](const auto& held) { return held.series_id == series_id; });
+        if (curve == catalogue.published_curves.end()) {
+            const auto row = std::find_if(catalogue.series.begin(),
+                catalogue.series.end(),
+                [&](const auto& held) { return held.id == series_id; });
+            not_published.push_back(std::format("{} ({})", instrument.name,
+                row == catalogue.series.end() ? std::string{series_id}
+                                              : row->uri));
             continue;
         }
 
-        auto group = hedgr::ui::render::curve_of(catalogue.series, *row);
-        if (group.members.empty()) {
-            group.members.push_back(&*row);
-            group.rungs.push_back(row->tenor);
-        }
-        worker::curve_request request{
-            .key = row->curve_key.empty() ? row->id : row->curve_key,
-            .label = instrument.name,
-            .published = false,
-            .member_ids = {},
-            .member_tenors = group.rungs};
-        for (const auto* member : group.members)
-            request.member_ids.push_back(member->id);
-        if (request.member_tenors.front().empty())
-            request.member_identity = row->identity;
-
+        /* The read a published-curve window issues, under the same key. */
+        const worker::curve_request request{.key = std::string{series_id},
+            .label = instrument.name, .published = true};
         hedgr::model::event::event answer;
         answer.curve_key = request.key;
         worker::run_curve_read(link, request, answer);
-        if (answer.message.empty() && answer.curve_pillars.size() >= 2) {
+        if (answer.message.empty()) {
             ++opened;
             continue;
         }
-        const auto reason = answer.message.empty()
-            ? std::format("{} pillars", answer.curve_pillars.size())
-            : answer.message;
-        refused[reason].push_back(std::format("{} ({} members, uri {})",
-            instrument.name, group.members.size(), row->uri));
+        refused[answer.message].push_back(instrument.name);
     }
 
     std::size_t refused_count = 0;
@@ -468,15 +440,18 @@ TEST_CASE("live market window: what each curve instrument opens",
         for (std::size_t i = 0; i < names.size() && i < 3; ++i)
             std::printf("    %s\n", names[i].c_str());
     }
-    std::printf("%zu curve instruments: %zu published, %zu opened, %zu "
-                "refused, %zu unlisted, %zu without a source\n",
-        instruments->size(), published, opened, refused_count, unlisted,
+    for (const auto& name : not_published)
+        std::printf("  not published: %s\n", name.c_str());
+    std::printf("%zu curve instruments: %zu opened, %zu refused, %zu not "
+                "published, %zu without a source\n",
+        instruments->size(), opened, refused_count, not_published.size(),
         no_source);
     std::fflush(stdout);
     session.disconnect();
 
     CHECK(refused_count == 0);
-    CHECK(unlisted == 0);
+    CHECK(not_published.empty());
+    CHECK(no_source == 0);
 }
 
 /**
