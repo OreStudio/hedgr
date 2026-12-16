@@ -1326,33 +1326,61 @@ TEST_CASE("live feed: the ticks the deployment streams, by series",
             feeds.error().detail.c_str());
     }
 
-    const auto* override_subject = std::getenv("HEDGR_LIVE_SUBJECT");
-    const auto suffix = override_subject != nullptr
-        ? std::string{override_subject}
-        : std::format("marketdata.v1.ops.market_tick.{}.{}.>",
-              account.tenant_id, account.party_id);
-    std::printf("subscribing to '%s'\n", suffix.c_str());
+    const auto watchable = client.list_watchable_feeds();
+    REQUIRE(watchable.has_value());
+    std::printf("%zu watchable feeds\n", watchable->size());
+    for (const auto& feed : *watchable)
+        std::printf("  watch provider '%s' feed '%s'\n",
+            feed.provider_code.c_str(), feed.feed_id.c_str());
+
     std::mutex mu;
     std::map<std::string, std::map<std::string, int>> ticks_by_uri_and_source;
     std::atomic<int> raw{0};
-    auto subscription = client.subscribe(suffix,
-        [&](ores::nats::message msg) {
-            raw.fetch_add(1, std::memory_order_relaxed);
-            auto tick = hedgr::session::market::decode_tick(msg.data);
-            if (!tick)
-                return;
-            std::lock_guard lock(mu);
-            ++ticks_by_uri_and_source[tick->series_uri][tick->source];
-        });
+    const auto record = [&](const hedgr::session::market::tick& tick) {
+        raw.fetch_add(1, std::memory_order_relaxed);
+        std::lock_guard lock(mu);
+        ++ticks_by_uri_and_source[tick.series_uri][tick.source];
+    };
+
+    /*
+     * By default the ticks come through the stream the actor opens, so this
+     * measures what a window would be fed. HEDGR_LIVE_SUBJECT subscribes to one
+     * subject by hand instead, to look at the wire without the stream's choice
+     * of feeds.
+     */
+    const auto* override_subject = std::getenv("HEDGR_LIVE_SUBJECT");
+    hedgr::session::transport::session_client_link link(client);
+    hedgr::session::market::market_tick_stream stream(link, account.token,
+        account.principal, account.tenant_id, account.party_id,
+        ores::nats::default_wire_codec());
+    std::optional<ores::nats::service::subscription> subscription;
+    if (override_subject != nullptr) {
+        std::printf("subscribing to '%s'\n", override_subject);
+        subscription.emplace(client.subscribe(override_subject,
+            [&](ores::nats::message msg) {
+                if (auto tick = hedgr::session::market::decode_tick(msg.data))
+                    record(*tick);
+            }));
+    } else {
+        REQUIRE(stream.connect());
+        REQUIRE(stream.subscribe(record));
+    }
 
     const auto* seconds = std::getenv("HEDGR_LIVE_FEED_SECONDS");
     std::this_thread::sleep_for(std::chrono::milliseconds(
         static_cast<long>((seconds != nullptr ? std::atof(seconds) : 6.0)
             * 1000.0)));
 
+    /* Delivery stops before the counts are read, so no handler waits on them. */
+    subscription.reset();
+    stream.disconnect();
+
     std::lock_guard lock(mu);
-    std::printf("%d messages, %zu series\n", raw.load(),
+    std::printf("%d ticks, %zu series\n", raw.load(),
         ticks_by_uri_and_source.size());
+    /* A party that may watch a feed that ticks is fed through the stream. */
+    if (override_subject == nullptr && !watchable->empty())
+        CHECK(raw.load() > 0);
     /*
      * One URI, several producers: that is what the routing has to separate, and
      * a producer listed here that no feed named is a tick no provider owns.
