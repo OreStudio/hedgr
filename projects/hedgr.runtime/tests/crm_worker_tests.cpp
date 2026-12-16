@@ -84,10 +84,13 @@ TEST_CASE("a CRM as-of reads in OreStudio's wire shape", "[crm]") {
     constexpr std::int64_t t_form = 1'792'360'345'000'000'000;
     CHECK(parse_iso8601_utc("2026-10-18T21:52:25Z") == t_form);
 
-    /* The shape to_iso8601_utc writes: a space and six fraction digits. */
-    CHECK(parse_iso8601_utc("2026-10-18 21:52:25.250000Z")
+    /* The shape to_iso8601_utc writes: a T and six fraction digits. */
+    CHECK(parse_iso8601_utc("2026-10-18T21:52:25.250000Z")
         == t_form + 250'000'000);
-    CHECK(parse_iso8601_utc("2026-10-18 21:52:25+00:00") == t_form);
+    CHECK(parse_iso8601_utc("2026-10-18T21:52:25+00:00") == t_form);
+
+    /* The space is the database's spelling and the wire never states it. */
+    CHECK(parse_iso8601_utc("2026-10-18 21:52:25.250000Z") == 0);
 
     /* An offset or a missing designator is not misread as UTC. */
     CHECK(parse_iso8601_utc("2026-10-18T22:52:25+01:00") == 0);
