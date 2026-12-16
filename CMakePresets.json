@@ -87,9 +87,6 @@
                 "clang",
                 "debug-build"
             ],
-            "cacheVariables": {
-                "ORES_BUILD_DIR": "${sourceDir}/external/OreStudio/build/output/linux-clang-debug"
-            },
             "description": "Hedgr debug build for Linux Clang."
         },
         {
@@ -100,9 +97,6 @@
                 "clang",
                 "release-build"
             ],
-            "cacheVariables": {
-                "ORES_BUILD_DIR": "${sourceDir}/external/OreStudio/build/output/linux-clang-release"
-            },
             "description": "Hedgr release build for Linux Clang."
         },
         {
@@ -135,9 +129,6 @@
                 "gcc",
                 "debug-build"
             ],
-            "cacheVariables": {
-                "ORES_BUILD_DIR": "${sourceDir}/external/OreStudio/build/output/linux-gcc-debug"
-            },
             "description": "Hedgr debug build for Linux GCC."
         },
         {
@@ -148,9 +139,6 @@
                 "gcc",
                 "release-build"
             ],
-            "cacheVariables": {
-                "ORES_BUILD_DIR": "${sourceDir}/external/OreStudio/build/output/linux-gcc-release"
-            },
             "description": "Hedgr release build for Linux GCC."
         },
         {
@@ -194,9 +182,6 @@
                 "windows-msvc",
                 "debug-build"
             ],
-            "cacheVariables": {
-                "ORES_BUILD_DIR": "${sourceDir}/external/OreStudio/build/output/windows-msvc-debug"
-            },
             "description": "Hedgr debug build for Windows MSVC."
         },
         {
@@ -207,9 +192,6 @@
                 "windows-msvc",
                 "release-build"
             ],
-            "cacheVariables": {
-                "ORES_BUILD_DIR": "${sourceDir}/external/OreStudio/build/output/windows-msvc-release"
-            },
             "description": "Hedgr release build for Windows MSVC."
         },
         {
@@ -219,9 +201,6 @@
                 "base-configuration",
                 "debug-build"
             ],
-            "cacheVariables": {
-                "ORES_BUILD_DIR": "${sourceDir}/external/OreStudio/build/output/macos-clang-debug"
-            },
             "description": "Hedgr debug build for MacOSX Clang."
         },
         {
@@ -231,9 +210,6 @@
                 "base-configuration",
                 "release-build"
             ],
-            "cacheVariables": {
-                "ORES_BUILD_DIR": "${sourceDir}/external/OreStudio/build/output/macos-clang-release"
-            },
             "description": "Hedgr release build for MacOSX Clang."
         }
     ],

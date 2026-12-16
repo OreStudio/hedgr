@@ -45,8 +45,12 @@ target_link_libraries(${exe_target_name}
         hedgr.session.lib
         hedgr.store.lib
         hedgr.model.lib
-        ores::client
-        ores::openssl_cleanup
+        ores::logging
+        ores::nats
+        ores::platform
+        ores::utility
+        # main() calls OPENSSL_cleanup() at exit.
+        OpenSSL::Crypto
         Boost::program_options
         imgui::imgui
         implot::implot
@@ -104,7 +108,7 @@ install(FILES ${application_desktop_file} DESTINATION share/applications)
 # has no RUNPATH to make relative.
 #
 set(HEDGR_BUNDLE_SCRIPT ${CMAKE_SOURCE_DIR}/build/scripts/bundle-dependencies.py)
-set(HEDGR_ORES_LIB_DIR ${ORES_BUILD_DIR}/publish/lib)
+set(HEDGR_ORES_LIB_DIR ${ORES_DEVEL_PREFIX}/lib)
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 
