@@ -1527,12 +1527,15 @@ TEST_CASE("live calibrate: what the deployment says about publishing a surface",
             cal_answer.error().detail.c_str());
     } else if (const auto decoded = decode(
                    std::type_identity<calibrate_response>{}, *cal_answer)) {
-        std::printf("calibrate -> success=%d '%s' rho=%.4f eta=%.4f "
+        std::printf("calibrate -> success=%d '%s' expiries=%zu "
                     "converged=%d max_err=%.2e violations=%zu missing=%zu\n",
-            decoded->success ? 1 : 0, decoded->message.c_str(), decoded->rho,
-            decoded->eta, decoded->converged ? 1 : 0,
+            decoded->success ? 1 : 0, decoded->message.c_str(),
+            decoded->expiries.size(), decoded->converged ? 1 : 0,
             decoded->max_abs_error, decoded->violations.size(),
             decoded->missing.size());
+        for (const auto& fit : decoded->expiries)
+            std::printf("  expiry %s: theta=%.4f rho=%.4f psi=%.4f\n",
+                fit.expiry.c_str(), fit.theta, fit.rho, fit.psi);
         for (const auto& missing : decoded->missing)
             std::printf("  missing %s: %zu series read\n",
                 missing.point.c_str(), missing.series_ids.size());

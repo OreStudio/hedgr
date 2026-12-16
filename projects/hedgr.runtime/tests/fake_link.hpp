@@ -53,6 +53,7 @@ struct fake_session_link final : session::transport::session_link {
     session::transport::market_series_read points_read;
     std::vector<hedgr::model::domain::market_provider_row> providers;
     std::vector<hedgr::model::domain::market_feed_row> feeds;
+    std::vector<session::transport::watchable_feed> watchable_feeds;
     std::vector<hedgr::model::domain::market_instrument> instruments;
     hedgr::model::domain::rate_ladder ladder;
     hedgr::model::domain::fx_montage montage;
@@ -169,6 +170,12 @@ struct fake_session_link final : session::transport::session_link {
         std::string_view,
         ores::nats::message_handler) const override {
         throw std::logic_error("the fake link cannot subscribe");
+    }
+
+    [[nodiscard]] session::transport::result<
+        std::vector<session::transport::watchable_feed>>
+    list_watchable_feeds() const override {
+        return watchable_feeds;
     }
 
     [[nodiscard]] session::transport::result<

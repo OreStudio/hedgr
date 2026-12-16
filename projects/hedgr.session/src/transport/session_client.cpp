@@ -985,10 +985,10 @@ result<surface_grid> session_client::published_fx_vol_surface(
             answer->as_of.time_since_epoch())
                             .count();
         grid.publish_id = answer->publish_request_id;
-        grid.expiries = answer->expiries;
-        grid.strikes = answer->strikes;
-        grid.values.reserve(answer->points.size());
-        for (const auto& point : answer->points)
+        grid.expiries = answer->grid.expiries;
+        grid.strikes = answer->grid.strikes;
+        grid.values.reserve(answer->grid.points.size());
+        for (const auto& point : answer->grid.points)
             grid.values.push_back(point.volatility);
         return grid;
     } catch (const std::exception& e) {
@@ -1091,15 +1091,15 @@ session_client::market_series_evolution(std::string_view series_id,
     try {
         get_series_evolution_request request;
         if (!identity.empty()) {
-            request.identity.asset = identity.asset;
-            request.identity.scope = identity.scope;
-            request.identity.instrument_type = identity.instrument_type;
-            request.identity.quote_type = identity.quote_type;
-            request.identity.party_id = identity.party_id;
-            request.identity.provider_code = identity.provider_code;
-            request.identity.fields.reserve(identity.fields.size());
+            request.series_identity.asset = identity.asset;
+            request.series_identity.scope = identity.scope;
+            request.series_identity.instrument_type = identity.instrument_type;
+            request.series_identity.quote_type = identity.quote_type;
+            request.series_identity.party_id = identity.party_id;
+            request.series_identity.provider_code = identity.provider_code;
+            request.series_identity.fields.reserve(identity.fields.size());
             for (const auto& field : identity.fields) {
-                request.identity.fields.push_back(
+                request.series_identity.fields.push_back(
                     {.name = field.name, .text = field.text});
             }
         } else {
@@ -1107,7 +1107,7 @@ session_client::market_series_evolution(std::string_view series_id,
                 options_.request_timeout);
             if (!listed)
                 return std::unexpected(std::move(listed.error()));
-            request.identity = std::move(*listed);
+            request.series_identity = std::move(*listed);
         }
         request.from_instant = std::chrono::system_clock::time_point{
             std::chrono::nanoseconds{from_ns}};
@@ -2154,6 +2154,60 @@ session_client::list_feeds() const {
     }
 }
 
+result<std::vector<watchable_feed>>
+session_client::list_watchable_feeds() const {
+    if (!is_connected()) {
+        return fail(session_errc::closed,
+            "a watchable feed read needs an open connection to the instance");
+    }
+    if (!is_authenticated()) {
+        return fail(session_errc::not_authenticated,
+            "a watchable feed read needs a signed-in session");
+    }
+
+    using ores::marketdata::messaging::list_watchable_feeds_request;
+    using ores::marketdata::messaging::list_watchable_feeds_response;
+
+    try {
+        list_watchable_feeds_request request{};
+        request.for_display = true;
+        const auto answer =
+            ores::nats::service::authenticated_request_and_decode<
+                list_watchable_feeds_response>(client(),
+                list_watchable_feeds_request::nats_subject, request,
+                options_.request_timeout);
+        if (!answer) {
+            return fail(session_errc::protocol_error,
+                "the watchable feed answer could not be decoded");
+        }
+        if (answer->result.outcome != ores::utility::domain::outcome::ok) {
+            return fail(session_errc::read_refused,
+                answer->result.message.empty()
+                    ? std::string("the deployment refused the watchable feeds")
+                    : answer->result.message);
+        }
+        std::vector<watchable_feed> feeds;
+        feeds.reserve(answer->feeds.size());
+        for (const auto& feed : answer->feeds) {
+            feeds.push_back(watchable_feed{
+                .provider_code = feed.provider_code,
+                .feed_id = feed.feed_id});
+        }
+        ORES_LOG_SEV(lg(), ores::logging::info)
+            << "The party may watch " << feeds.size() << " feeds on '"
+            << options_.subject_prefix << "'";
+        return feeds;
+    } catch (const std::exception& e) {
+        ORES_LOG_SEV(lg(), ores::logging::warn)
+            << "The watchable feed read failed: " << e.what();
+        return transport_failure(e);
+    } catch (...) {
+        ORES_LOG_SEV(lg(), ores::logging::warn)
+            << "The watchable feed read failed for an unnamed reason";
+        return transport_failure();
+    }
+}
+
 namespace {
 
 /**
@@ -2186,7 +2240,7 @@ series_identity(ores::nats::service::nats_client& nats,
     }
     for (const auto& listed : reply->series) {
         if (listed.series_id == series_id)
-            return listed.identity;
+            return listed.series_identity;
     }
     return fail(session_errc::read_refused,
         std::format("series '{}' is not among the {} identities the service "
@@ -2260,16 +2314,17 @@ session_client::market_series_ticks(std::string_view series_id,
                 return std::unexpected(std::move(listed.error()));
             request_identity = std::move(*listed);
         }
-        request.identity = std::move(request_identity);
+        request.series_identity = std::move(request_identity);
+        const auto& named = request.series_identity;
         ORES_LOG_SEV(lg(), ores::logging::info)
             << "Tick read of series '" << series_id << "' names identity "
-            << "asset '" << request.identity.asset << "' scope '"
-            << request.identity.scope << "' instrument '"
-            << request.identity.instrument_type << "' quote '"
-            << request.identity.quote_type << "' party '"
-            << request.identity.party_id << "' provider '"
-            << request.identity.provider_code << "' with "
-            << request.identity.fields.size() << " fields ("
+            << "asset '" << named.asset << "' scope '"
+            << named.scope << "' instrument '"
+            << named.instrument_type << "' quote '"
+            << named.quote_type << "' party '"
+            << named.party_id << "' provider '"
+            << named.provider_code << "' with "
+            << named.fields.size() << " fields ("
             << (identity.empty() ? "listed" : "from the catalogue")
             << "; from_ns " << from_ns << ", to_ns " << to_ns << ")";
 

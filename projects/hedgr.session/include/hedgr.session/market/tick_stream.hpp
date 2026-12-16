@@ -149,6 +149,11 @@ public:
     /**
      * @brief Subscribes to the party's ticks, replacing any subscription.
      *
+     * A tick travels once on its feed's subject, which names no party, so this
+     * asks the deployment which feeds the party may watch and subscribes to
+     * every tick of each. A party that may watch none is subscribed to nothing,
+     * and that is still a subscription made.
+     *
      * @param handler called on the NATS dispatch thread for every tick.
      * @return whether the subscription was made.
      */
@@ -156,7 +161,7 @@ public:
 
     /** @brief Whether the party's ticks are subscribed. */
     [[nodiscard]] bool subscribed() const noexcept {
-        return subscription_.has_value();
+        return subscribed_;
     }
 
     /** @brief Why the last connect or subscribe failed, or empty. */
@@ -178,7 +183,8 @@ private:
     std::string tenant_id_;
     std::string party_id_;
     std::string last_error_;
-    std::optional<ores::nats::service::subscription> subscription_;
+    std::vector<ores::nats::service::subscription> subscriptions_;
+    bool subscribed_ = false;
 };
 
 }

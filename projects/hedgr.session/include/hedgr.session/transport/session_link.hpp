@@ -115,10 +115,18 @@ public:
     /** @brief What the instance last answered about this session. */
     [[nodiscard]] virtual const session_account& account() const = 0;
 
-    /** @brief Subscribes to @p subject, replacing any previous one. */
+    /**
+     * @brief Subscribes to @p subject for as long as the returned handle lives.
+     *
+     * Each call is its own subscription; one does not replace another.
+     */
     [[nodiscard]] virtual ores::nats::service::subscription subscribe(
         std::string_view subject,
         ores::nats::message_handler handler) const = 0;
+
+    /** @brief The feeds whose live ticks the session's party may watch. */
+    [[nodiscard]] virtual result<std::vector<watchable_feed>>
+    list_watchable_feeds() const = 0;
 
     /** @brief Every configured CRM rate for a party, in one batch call. */
     [[nodiscard]] virtual result<std::vector<session_client::crm_rate>>
@@ -305,6 +313,11 @@ public:
         std::string_view subject,
         ores::nats::message_handler handler) const override {
         return client_.subscribe(subject, std::move(handler));
+    }
+
+    [[nodiscard]] result<std::vector<watchable_feed>>
+    list_watchable_feeds() const override {
+        return client_.list_watchable_feeds();
     }
 
     [[nodiscard]] result<std::vector<session_client::crm_rate>> crm_rates(
