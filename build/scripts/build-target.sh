@@ -3,7 +3,7 @@
 # Build one or more targets in the Hedgr release build directory.
 #
 # The release directory is configured on first use with the private sysroot and
-# the pre-built OreStudio, then reused. Adding source files regenerates the
+# the installed OreStudio development package, then reused. Adding source files regenerates the
 # component file lists and re-runs CMake, so this is the only command needed
 # after editing a component.
 #
@@ -16,11 +16,10 @@ set -euo pipefail
 
 repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # The client reads the market-data operations (list_instruments, get_rate_ladder,
-# get_fx_montage, get_curve_analytics), which this checkout carries. A checkout
+# get_fx_montage, get_curve_analytics), which this package carries. A package
 # without them fails to compile rather than failing at run time, which is the
 # point: the header is the contract.
-ores_source_dir=${ORES_SOURCE_DIR:-/home/marco/Development/OreStudio/ores_dev_prime_origin}
-ores_build_dir=${ORES_BUILD_DIR:-${ores_source_dir}/build/output/linux-clang-release-ninja}
+ores_devel_prefix=${ORES_DEVEL_PREFIX:-${HOME}/.local/share/OreStudio/devel/ores_dev_prime_origin}
 build_dir=${HEDGR_BUILD_DIR:-${repo_dir}/build/output/linux-clang-release}
 
 sysroot="${repo_dir}/.cache/sysroot"
@@ -43,16 +42,15 @@ export VCPKG_DISABLE_METRICS=1
 if [ ! -f "${build_dir}/CMakeCache.txt" ]; then
     echo "configuring ${build_dir}"
 else
-    configured=$(sed -n 's/^ORES_SOURCE_DIR:PATH=//p' "${build_dir}/CMakeCache.txt")
-    if [ "${configured}" != "${ores_source_dir}" ]; then
-        echo "re-pointing ${build_dir} at ${ores_source_dir} (was ${configured})"
+    configured=$(sed -n 's/^ORES_DEVEL_PREFIX:PATH=//p' "${build_dir}/CMakeCache.txt")
+    if [ "${configured}" != "${ores_devel_prefix}" ]; then
+        echo "re-pointing ${build_dir} at ${ores_devel_prefix} (was ${configured})"
     fi
 fi
 cmake -S "${repo_dir}" -B "${build_dir}" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CXX_COMPILER=clang++ \
-    -DORES_SOURCE_DIR="${ores_source_dir}" \
-    -DORES_BUILD_DIR="${ores_build_dir}" \
+    -DORES_DEVEL_PREFIX="${ores_devel_prefix}" \
     -DVCPKG_OVERLAY_PORTS="${repo_dir}/build/vcpkg-overlays" \
     -DVCPKG_BINARY_SOURCES="clear;files,${repo_dir}/.cache/vcpkg-binary,readwrite;files,${HOME}/.cache/vcpkg/archives,read" \
     > /dev/null

@@ -50,7 +50,7 @@ void run_crm_read(session::transport::session_link& link,
             std::chrono::steady_clock::now() - started)
             .count();
     if (!rates) {
-        answer.message = rates.error().message;
+        answer.message = hedgr::session::transport::describe(rates.error());
         return;
     }
     std::int64_t newest = 0;

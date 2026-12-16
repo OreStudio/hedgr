@@ -20,10 +20,8 @@
 #include "hedgr.runtime/seed/seeder.hpp"
 #include "support.hpp"
 #include "hedgr.store/sqlite/error.hpp"
-#include "ores.logging/boost_severity.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <algorithm>
-#include <boost/log/sources/severity_feature.hpp>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
@@ -275,7 +273,7 @@ struct environment final {
     const auto file = checkout / ".env";
     std::ifstream input(file);
     if (!input) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn) << "Skipping the environment at " << checkout
+        ORES_LOG_SEV(lg(), ores::logging::warn) << "Skipping the environment at " << checkout
             << ": its .env cannot be read.";
         return std::nullopt;
     }
@@ -317,7 +315,7 @@ struct environment final {
         result.wire_format = wire_format;
 
     if (result.nats_url.empty() || result.subject_prefix.empty()) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn) << "Skipping the environment at " << checkout
+        ORES_LOG_SEV(lg(), ores::logging::warn) << "Skipping the environment at " << checkout
             << ": its .env states no ORES_NATS_URL or no "
                "ORES_NATS_SUBJECT_PREFIX.";
         return std::nullopt;
@@ -335,7 +333,7 @@ struct environment final {
     const std::filesystem::path& root) {
     std::error_code failure;
     if (!std::filesystem::is_directory(root, failure)) {
-        BOOST_LOG_SEV(lg(), ores::logging::info) << "No OreStudio checkouts at " << root
+        ORES_LOG_SEV(lg(), ores::logging::info) << "No OreStudio checkouts at " << root
             << "; seeding the deployment this process was pointed at instead.";
         return {};
     }
@@ -351,7 +349,7 @@ struct environment final {
         candidates.push_back(entry.path());
     }
     if (failure) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn) << "Cannot list the OreStudio checkouts at "
+        ORES_LOG_SEV(lg(), ores::logging::warn) << "Cannot list the OreStudio checkouts at "
             << root << ": " << failure.message();
         return {};
     }
@@ -547,7 +545,7 @@ void seeder::backfill_seeded_icon_keys() {
              * same one on every start. The key is not a secret; it is the
              * environment's own label.
              */
-            BOOST_LOG_SEV(lg(), ores::logging::info)
+            ORES_LOG_SEV(lg(), ores::logging::info)
                 << "Restored the illustration key " << row->icon_key
                 << " of the seeded instance " << row->id << ".";
         }

@@ -41,8 +41,11 @@ tables and pushes commands, and the runtime applies them.
 
 * Building
 
-Hedgr consumes a pre-built OreStudio: its headers come from the OreStudio
-source tree and its shared libraries from an OreStudio build output.
+Hedgr consumes OreStudio as an installed CMake development package, through
+=find_package(OreStudio CONFIG)=. Until CI publishes the package, building an
+OreStudio checkout with its Linux Clang release preset installs it under
+=~/.local/share/OreStudio/devel/<checkout folder>=. =ORES_DEVEL_PREFIX= picks
+the one to build against; it defaults to =ores_dev_prime_origin=.
 
 #+begin_src sh
 build/scripts/build.sh                    # configure and build everything

@@ -105,9 +105,7 @@ struct fixture final {
         curve.kind = domain::window_kind::term_structure;
         curve.session = domain::session_key{instance_id, account_id};
         curve.state = domain::term_structure_state{.label = "Curve",
-            .curve_key = "curve-1",
-            .member_ids = {"m-1y", "m-2y"},
-            .member_tenors = {"1Y", "2Y"}};
+            .curve_key = "curve-1"};
         term_table = windows.insert(curve);
         windows.bind_session(term_table, session);
     }
@@ -445,43 +443,8 @@ TEST_CASE("a curve read is handed to the session's actor", "[reads][actor]") {
     REQUIRE(request != nullptr);
     CHECK(request->key == "curve-1");
     CHECK(request->label == "Curve");
-    CHECK_FALSE(request->published);
-    CHECK(request->member_ids == std::vector<std::string>{"m-1y", "m-2y"});
-    CHECK(request->member_tenors == std::vector<std::string>{"1Y", "2Y"});
     CHECK(f.reads.curves().find(instance_id, account_id, "curve-1")
               .has_value());
-}
-
-TEST_CASE("a window with no tenor members reads the published curve",
-    "[reads][actor][curve]") {
-    fixture f;
-    f.open();
-
-    /*
-     * The browser opens a published curve by naming the series and no
-     * members, and that is what tells the read to ask the deployment for the
-     * curve itself rather than a tail per tenor.
-     */
-    domain::window_spec published;
-    published.id = "published-curve";
-    published.kind = domain::window_kind::term_structure;
-    published.session = domain::session_key{instance_id, account_id};
-    published.state = domain::term_structure_state{.label = "EUR-ESTR",
-        .curve_key = "s-curve"};
-    const auto window = f.windows.insert(published);
-    f.windows.bind_session(window, f.session);
-
-    const auto refused = f.reads.start(
-        {service::read_kind::term_structure, window});
-    CHECK_FALSE(refused.has_value());
-
-    REQUIRE(f.submitted.size() == 1);
-    const auto* request =
-        std::get_if<hedgr::runtime::worker::curve_request>(&f.submitted[0]);
-    REQUIRE(request != nullptr);
-    CHECK(request->published);
-    CHECK(request->key == "s-curve");
-    CHECK(request->member_ids.empty());
 }
 
 TEST_CASE("a published curve's answer lands as a row of instants",

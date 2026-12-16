@@ -121,6 +121,25 @@ TEST_CASE("a chart saved before charts kept a view reads with none",
     CHECK_FALSE(chart->view.has_value());
 }
 
+TEST_CASE("a curve saved with tenor members reads as its published curve",
+    "[window]") {
+    /*
+     * A workspace saved while curves could be assembled from a series per
+     * tenor carries the members. The curve is now always the one the
+     * deployment publishes under its key, so the members are dropped and the
+     * window reads that key: it then draws, or shows the deployment's refusal.
+     */
+    const auto decoded = domain::window_state_from_json(
+        domain::window_kind::term_structure,
+        R"({"label":"IR AUD","curve_key":"s-curve",)"
+        R"("member_ids":["s-1y","s-2y"],"member_tenors":["1Y","2Y"]})");
+    REQUIRE(decoded.has_value());
+    const auto* terms = std::get_if<domain::term_structure_state>(&*decoded);
+    REQUIRE(terms != nullptr);
+    CHECK(terms->label == "IR AUD");
+    CHECK(terms->curve_key == "s-curve");
+}
+
 TEST_CASE("every window kind's text parses back to the kind", "[window]") {
     for (auto value = 0; value < static_cast<int>(domain::window_kind_count);
          ++value) {

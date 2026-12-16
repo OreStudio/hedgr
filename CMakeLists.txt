@@ -20,9 +20,10 @@ cmake_minimum_required(VERSION 3.28 FATAL_ERROR)
 #
 # vcpkg
 #
-# Hedgr owns its own vcpkg checkout. It deliberately does not reuse the copy
-# vendored inside the OreStudio submodule: the two projects have different
-# dependency sets and must be able to move their pins independently.
+# Hedgr owns its own vcpkg checkout, separate from OreStudio's. The OreStudio
+# package's config file finds its third-party dependencies through this one, so
+# the manifest must list them, and Boost must be the exact release OreStudio
+# was built with.
 #
 set(CMAKE_TOOLCHAIN_FILE
     ${CMAKE_CURRENT_SOURCE_DIR}/external/vcpkg/scripts/buildsystems/vcpkg.cmake
@@ -98,11 +99,6 @@ if(UNIX)
 endif()
 
 #
-# add our own modules
-#
-list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/build/cmake/modules)
-
-#
 # options
 #
 option(BUILD_SHARED_LIBS "Build using shared libraries" ON)
@@ -149,10 +145,9 @@ find_package(Boost REQUIRED COMPONENTS
 # OpenSSL
 find_package(OpenSSL REQUIRED)
 
-# Third-party headers pulled in by OreStudio's public headers
+# Hedgr's own JSON documents are read and written through reflectcpp.
 find_package(reflectcpp CONFIG REQUIRED)
 find_package(magic_enum CONFIG REQUIRED)
-find_package(jwt-cpp CONFIG REQUIRED)
 
 # The store's entities are sqlgen structs, so sqlgen is part of that
 # component's public surface rather than a private implementation detail.
@@ -175,12 +170,35 @@ find_package(Catch2 CONFIG REQUIRED)
 enable_testing()
 
 #
-# OreStudio (pre-built)
+# OreStudio, as its installed CMake development package.
 #
-set(ORES_BUILD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/OreStudio/build/output/linux-clang-debug"
-    CACHE PATH "Path to pre-built OreStudio build output directory")
+# Each library is an ores:: target that carries its own include path and
+# links, and the package's config file finds the third-party packages those
+# targets need, from this project's vcpkg manifest. Until CI publishes the
+# package, an OreStudio checkout's Linux Clang release build installs it under
+# ~/.local/share/OreStudio/devel/<checkout folder>.
+#
+set(ORES_DEVEL_PREFIX "$ENV{HOME}/.local/share/OreStudio/devel/ores_dev_prime_origin"
+    CACHE PATH "Prefix of the installed OreStudio development package")
+list(APPEND CMAKE_PREFIX_PATH ${ORES_DEVEL_PREFIX})
 
-find_package(OreStudio REQUIRED)
+# find_package caches where it found the package in OreStudio_DIR and reuses
+# it on every later configure. A build re-pointed at another prefix would then
+# compile against the old package while bundling the new one's libraries, so
+# a cached location outside the prefix is dropped, and the search looks in the
+# prefix alone.
+if(OreStudio_DIR)
+    string(FIND "${OreStudio_DIR}" "${ORES_DEVEL_PREFIX}/" at)
+    if(NOT at EQUAL 0)
+        message(STATUS "OreStudio was found at ${OreStudio_DIR}, outside "
+            "${ORES_DEVEL_PREFIX}; looking again")
+        unset(OreStudio_DIR CACHE)
+    endif()
+endif()
+
+find_package(OreStudio CONFIG REQUIRED
+    PATHS ${ORES_DEVEL_PREFIX} NO_DEFAULT_PATH)
+message(STATUS "Found OreStudio ${OreStudio_VERSION} at ${OreStudio_DIR}")
 
 #
 # Build type

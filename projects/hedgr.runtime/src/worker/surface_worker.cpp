@@ -19,7 +19,7 @@
  */
 #include "hedgr.runtime/worker/surface_worker.hpp"
 
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <chrono>
 #include <utility>
 
@@ -60,7 +60,7 @@ void run_surface_read(hedgr::session::transport::session_link& link,
          * code's sentence says what to do, so both travel together.
          */
         answer.message = transport::describe(surface.error());
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The surface of blueprint '" << request.blueprint_id
             << "' (" << request.label << ") could not be read: "
             << answer.message;
@@ -75,7 +75,7 @@ void run_surface_read(hedgr::session::transport::session_link& link,
     answer.surface_strikes = std::move(surface->strikes);
     answer.surface_values = std::move(surface->values);
 
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Surface '" << answer.curve_label << "' read: "
         << answer.surface_expiries.size() << " expiries by "
         << answer.surface_strikes.size() << " strikes, "

@@ -48,11 +48,13 @@ struct fake_session_link final : session::transport::session_link {
     std::vector<client::currency_image> images;
     client::image_content image;
     session::transport::deployment_read deployment_read;
-    std::map<std::string, std::vector<session::transport::market_point>> tails;
     std::vector<session::transport::market_series_summary> catalogue;
     session::transport::market_series_read points_read;
     std::vector<hedgr::model::domain::market_provider_row> providers;
     std::vector<hedgr::model::domain::market_feed_row> feeds;
+    std::vector<session::transport::watchable_feed> watchable_feeds;
+    std::optional<session::transport::session_error> watchable_feeds_error;
+    mutable int feed_reads = 0;
     std::vector<hedgr::model::domain::market_instrument> instruments;
     hedgr::model::domain::rate_ladder ladder;
     hedgr::model::domain::fx_montage montage;
@@ -61,7 +63,6 @@ struct fake_session_link final : session::transport::session_link {
     std::vector<session::transport::surface_blueprint> blueprints;
     session::transport::surface_grid surface;
     std::vector<session::transport::market_point> observations;
-    session::transport::series_evolution evolution;
 
     std::optional<session::transport::session_error> connect_error;
     std::optional<session::transport::session_error> resume_error;
@@ -79,10 +80,8 @@ struct fake_session_link final : session::transport::session_link {
     std::optional<session::transport::session_error> blueprints_error;
     std::optional<session::transport::session_error> surface_error;
     std::optional<session::transport::session_error> observations_error;
-    std::optional<session::transport::session_error> evolution_error;
     std::optional<session::transport::session_error> image_error;
     std::optional<session::transport::session_error> deployment_error;
-    std::optional<session::transport::session_error> tail_error;
     std::optional<session::transport::session_error> authenticate_error;
     std::optional<session::transport::session_error> refresh_error;
     std::optional<session::transport::session_error> logout_error;
@@ -107,7 +106,6 @@ struct fake_session_link final : session::transport::session_link {
     mutable int crm_calls = 0;
     mutable int names_calls = 0;
     mutable int image_calls = 0;
-    mutable int tail_calls = 0;
     mutable std::atomic<int> pings{0};
     bool connected = false;
     bool authenticated = false;
@@ -169,6 +167,15 @@ struct fake_session_link final : session::transport::session_link {
         std::string_view,
         ores::nats::message_handler) const override {
         throw std::logic_error("the fake link cannot subscribe");
+    }
+
+    [[nodiscard]] session::transport::result<
+        std::vector<session::transport::watchable_feed>>
+    list_watchable_feeds() const override {
+        ++feed_reads;
+        if (watchable_feeds_error)
+            return std::unexpected(*watchable_feeds_error);
+        return watchable_feeds;
     }
 
     [[nodiscard]] session::transport::result<
@@ -270,20 +277,6 @@ struct fake_session_link final : session::transport::session_link {
     }
 
     [[nodiscard]] session::transport::result<
-        session::transport::market_series_read>
-    market_series_tail(std::string_view series_id,
-        std::size_t) const override {
-        ++tail_calls;
-        if (tail_error)
-            return std::unexpected(*tail_error);
-        session::transport::market_series_read read;
-        if (const auto found = tails.find(std::string{series_id});
-            found != tails.end())
-            read.points = found->second;
-        return read;
-    }
-
-    [[nodiscard]] session::transport::result<
         std::vector<session::transport::market_series_summary>>
     market_series() const override {
         if (catalogue_error)
@@ -380,16 +373,6 @@ struct fake_session_link final : session::transport::session_link {
         if (surface_error)
             return std::unexpected(*surface_error);
         return surface;
-    }
-
-    [[nodiscard]] session::transport::result<
-        session::transport::series_evolution>
-    market_series_evolution(std::string_view,
-        const hedgr::model::domain::market_series_identity&, std::int64_t,
-        std::int64_t) const override {
-        if (evolution_error)
-            return std::unexpected(*evolution_error);
-        return evolution;
     }
 };
 

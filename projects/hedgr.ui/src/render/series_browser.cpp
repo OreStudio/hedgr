@@ -31,13 +31,14 @@
 #include "hedgr.ui/widget/status_foot.hpp"
 #include "hedgr.ui/widget/view_state.hpp"
 #include "imgui.h"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include "implot.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <span>
 #include <string>
 #include <string_view>
@@ -216,51 +217,6 @@ namespace {
         });
 }
 
-void open_curve(const render_input& input,
-    hedgr::model::state::session_handle session,
-    const domain::market_series_row& row) {
-    const auto& label = curve_label_of(row);
-    const auto instance_id = std::string{input.sessions.instance_id(session)};
-    const auto account_id = std::string{input.sessions.account_id(session)};
-
-    /*
-     * The curve is every series of one instrument, not the one row the operator
-     * clicked: an IR series is a point, and what a person reads is the shape
-     * those points make together. Which field names the rungs is the
-     * catalogue's answer and not an assumption - a swap ladder differs by
-     * `fwd_start`, not by `tenor` - so the grouping lives in one function that
-     * a test can check against real rows.
-     */
-    curve_group group;
-    if (const auto* catalogue = input.market.catalogue(instance_id, account_id))
-        group = curve_of(catalogue->series, row);
-    if (group.members.empty()) {
-        group.members.push_back(&row);
-        group.rungs.push_back(row.tenor);
-    }
-
-    command request;
-    request.kind = command_kind::open_window;
-    request.new_window_kind = domain::window_kind::term_structure;
-    request.series_id = row.id;
-    request.series_label = label;
-    request.instance_id = instance_id;
-    request.account_id = account_id;
-    request.curve_key = row.curve_key.empty() ? row.id : row.curve_key;
-    request.curve_label = label;
-    request.member_ids.reserve(group.members.size());
-    request.member_tenors.reserve(group.members.size());
-    for (std::size_t i = 0; i < group.members.size(); ++i) {
-        request.member_ids.push_back(group.members[i]->id);
-        request.member_tenors.push_back(group.rungs[i]);
-    }
-    BOOST_LOG_SEV(lg(), ores::logging::info)
-        << "Curve '" << label << "' (" << row.id << ") opens with "
-        << group.members.size() << " rungs"
-        << (group.field.empty() ? std::string{} : " by '" + group.field + "'");
-    input.commands.push(std::move(request));
-}
-
 /**
  * @brief Opens one published volatility surface, by the blueprint it is under.
  *
@@ -289,53 +245,65 @@ void request_vol_surface_window(const render_input& input,
  * @brief Opens what one instrument row names, by the kind the deployment gave.
  *
  * The kind is the deployment's, so this is a dispatch and not a guess: a pair
- * opens its chart, a curve or a ladder opens the term structure, and a surface
- * opens the volatility surface published for its pair. A curve the deployment
- * publishes is opened as a published curve, because the deployment states its
- * points and its instants and assembling them from ticks would be inventing a
- * different object.
+ * opens its chart, a curve opens the curve the deployment publishes for it, and
+ * a surface opens the volatility surface published for its pair. Nothing is
+ * assembled here: a curve the deployment does not publish is not drawn from its
+ * series instead, because that would be a different object under the same
+ * name. A row that cannot be opened says why, and nothing opens.
+ *
+ * @return why the row did not open, written for the operator, or empty when a
+ * window was asked for.
  */
-void open_instrument(const render_input& input,
+[[nodiscard]] std::string open_instrument(const render_input& input,
     hedgr::model::state::session_handle session,
     const domain::market_instrument& instrument) {
     const auto instance_id = std::string{input.sessions.instance_id(session)};
     const auto account_id = std::string{input.sessions.account_id(session)};
     const auto* catalogue = input.market.catalogue(instance_id, account_id);
+    const auto refuse = [&](std::string message) {
+        ORES_LOG_SEV(lg(), ores::logging::warn)
+            << "Instrument '" << instrument.name << "' (" << instrument.kind
+            << ", " << instrument.instrument_id << ") not opened: " << message;
+        return message;
+    };
+
+    if (catalogue == nullptr)
+        return refuse("The market catalogue for this connection has not "
+                      "loaded yet. Wait for the list to finish reading and "
+                      "try again.");
 
     if (instrument.kind == "surface") {
         const auto pair = currencies_of_instrument(instrument);
-        if (catalogue != nullptr) {
-            for (const auto& surface : catalogue->surfaces) {
-                if (surface.base_currency != pair.base
-                    || surface.quote_currency != pair.quote)
-                    continue;
-                BOOST_LOG_SEV(lg(), ores::logging::info)
-                    << "Surface instrument '" << instrument.name
-                    << "' opens blueprint '" << surface.name << "'";
-                request_vol_surface_window(input, session, surface);
-                return;
-            }
+        for (const auto& surface : catalogue->surfaces) {
+            if (surface.base_currency != pair.base
+                || surface.quote_currency != pair.quote)
+                continue;
+            ORES_LOG_SEV(lg(), ores::logging::info)
+                << "Surface instrument '" << instrument.name
+                << "' opens blueprint '" << surface.name << "'";
+            request_vol_surface_window(input, session, surface);
+            return {};
         }
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
-            << "Surface instrument '" << instrument.name
-            << "' has no blueprint for " << pair.base << "/" << pair.quote
-            << "; nothing to open";
-        return;
+        if (!catalogue->surfaces_error.empty())
+            return refuse(std::format("'{}' cannot be opened: the volatility "
+                                      "surfaces could not be read ({}).",
+                instrument.name, catalogue->surfaces_error));
+        return refuse(std::format("'{}' cannot be opened: the deployment "
+                                  "publishes no volatility surface for {}/{}.",
+            instrument.name, pair.base, pair.quote));
     }
 
     const auto* source = opening_source(instrument);
-    if (source == nullptr) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
-            << "Instrument '" << instrument.name << "' (" << instrument.kind
-            << ") names no source series, so there is nothing to open";
-        return;
-    }
+    if (source == nullptr)
+        return refuse(std::format("'{}' cannot be opened: the deployment "
+                                  "lists no series behind it.",
+            instrument.name));
     /*
      * Which source, out of how many, and why that one. A row whose series the
      * deployment refused or never observed is a question that is answered from
      * this line alone, without a screenshot.
      */
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Instrument '" << instrument.name << "' (" << instrument.kind
         << ") opens provider '" << source->provider_code << "' ("
         << (domain::is_reference_source(*source) ? "reference" : "priced")
@@ -346,46 +314,56 @@ void open_instrument(const render_input& input,
     if (instrument.kind == "pair") {
         request_series_window(input, session, domain::window_kind::chart,
             source->series_id, instrument.name);
-        return;
+        return {};
     }
 
-    if (published_under(catalogue, source->series_id)) {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
-            << "Curve instrument '" << instrument.name
-            << "' opens as the published curve under '" << source->series_id
-            << "'";
-        request_published_curve_window(input, session,
-            domain::published_curve{.label = instrument.name,
-                .series_id = source->series_id});
-        return;
+    if (instrument.kind == "ladder") {
+        if (instrument.currency.empty())
+            return refuse(std::format("'{}' cannot be opened: the deployment "
+                                      "names no currency for this ladder.",
+                instrument.name));
+        command request;
+        request.kind = command_kind::open_window;
+        request.new_window_kind = domain::window_kind::rate_ladder;
+        request.instance_id = instance_id;
+        request.account_id = account_id;
+        request.series_label = instrument.name;
+        request.curve_label = instrument.name;
+        request.currency = instrument.currency;
+        request.instrument_type = instrument.instrument_type;
+        request.forward_start = instrument.forward_start;
+        ORES_LOG_SEV(lg(), ores::logging::info)
+            << "Ladder instrument '" << instrument.name << "' opens the "
+            << instrument.currency << " " << instrument.instrument_type
+            << " ladder";
+        input.commands.push(std::move(request));
+        return {};
     }
+
+    if (instrument.kind != "curve")
+        return refuse(std::format("'{}' cannot be opened: Hedgr has no window "
+                                  "for instruments of kind '{}'.",
+            instrument.name, instrument.kind));
 
     /*
-     * A catalogue row carries the typed identity and the neighbouring rungs the
-     * curve is gathered from. An instrument whose series the series list does
-     * not carry - an older catalogue, or a series read that failed - still
-     * opens: the window reads the one series the instrument named.
+     * The window asks the deployment for the curve itself rather than this
+     * checking the catalogue's list of published curves first: that list is
+     * one capped read taken when the catalogue was, so a curve published since,
+     * or past the cap, would be refused here as one that does not exist. A
+     * curve that has no published state is said by the window, in the
+     * deployment's answer.
      */
-    if (const auto* row = catalogue != nullptr
-            ? catalogue->row_of(source->series_id)
-            : nullptr) {
-        open_curve(input, session, *row);
-        return;
-    }
-
-    command request;
-    request.kind = command_kind::open_window;
-    request.new_window_kind = domain::window_kind::term_structure;
-    request.instance_id = instance_id;
-    request.account_id = account_id;
-    request.series_id = source->series_id;
-    request.series_label = instrument.name;
-    request.curve_key = source->series_id;
-    request.curve_label = instrument.name;
-    BOOST_LOG_SEV(lg(), ores::logging::info)
-        << "Instrument '" << instrument.name << "' opens as the single series '"
-        << source->series_id << "' (the catalogue does not list it)";
-    input.commands.push(std::move(request));
+    ORES_LOG_SEV(lg(), ores::logging::info)
+        << "Curve instrument '" << instrument.name
+        << "' opens as the published curve under '" << source->series_id
+        << "'"
+        << (published_under(catalogue, source->series_id)
+                   ? ""
+                   : " (not among the catalogue's published curves)");
+    request_published_curve_window(input, session,
+        domain::published_curve{.label = instrument.name,
+            .series_id = source->series_id});
+    return {};
 }
 
 }
@@ -459,9 +437,18 @@ void render_series_browser(hedgr::model::state::window_handle handle,
     catalogue_facts.reading = instruments.empty()
         && (catalogue_state == cat::catalogue_state::reading
             || catalogue_state == cat::catalogue_state::unread);
+    /*
+     * The instruments are a read of their own beside the series, so the
+     * catalogue can arrive whole with the instruments refused. Saying the
+     * deployment groups no instruments would then be a claim nobody measured:
+     * the refusal is what is drawn.
+     */
     catalogue_facts.read_failure =
         catalogue_state == cat::catalogue_state::failed
-        ? std::string_view{catalogue->error} : std::string_view{};
+        ? std::string_view{catalogue->error}
+        : (catalogue != nullptr && instruments.empty()
+                  ? std::string_view{catalogue->instruments_error}
+                  : std::string_view{});
     catalogue_facts.has_data = !instruments.empty();
     catalogue_facts.empty_what =
         "This deployment groups no market instruments for this session.";
@@ -508,7 +495,7 @@ void render_series_browser(hedgr::model::state::window_handle handle,
      * question about this line rather than about the screen.
      */
     if (rebuilt)
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Instruments listed for party '"
             << (state.market_party_id.empty() ? std::string{"any"}
                                               : state.market_party_id)
@@ -725,6 +712,16 @@ void render_series_browser(hedgr::model::state::window_handle handle,
         }
     }
 
+    if (!state.market_open_error.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text,
+            ImGui::ColorConvertU32ToFloat4(hedgr::ui::theme::status_colour(
+                hedgr::model::domain::session_status::failed)));
+        ImGui::TextUnformatted(hedgr::ui::icon::error);
+        ImGui::SameLine();
+        ImGui::TextWrapped("%s", state.market_open_error.c_str());
+        ImGui::PopStyleColor();
+    }
+
     const auto& visible = state.series_view.rows;
     if (visible.empty()) {
         draw_no_match("No instruments match the filters.");
@@ -823,7 +820,8 @@ void render_series_browser(hedgr::model::state::window_handle handle,
                 ImGui::TableNextColumn();
                 draw_row_name(instrument->name, base_texture, quote_texture);
                 if (opened)
-                    open_instrument(input, *session, *instrument);
+                    state.market_open_error
+                        = open_instrument(input, *session, *instrument);
 
                 ImGui::TableNextColumn();
                 /*

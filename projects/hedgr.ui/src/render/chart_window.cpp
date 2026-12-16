@@ -35,7 +35,7 @@
 #include "hedgr.ui/widget/segmented.hpp"
 #include "hedgr.ui/widget/status_foot.hpp"
 #include "hedgr.ui/widget/toolbar.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include "imgui.h"
 #include "implot.h"
 #include "implot_internal.h"
@@ -442,7 +442,7 @@ void render_chart(window_handle handle, const render_input& input,
         points);
     if (rebuilt) {
         const auto level = domain::market_level_for_span(span_ns);
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Chart '" << chart->series_id << "' replotted: span_ns="
             << span_ns << " level=" << static_cast<int>(level)
             << " row=" << (row ? "held" : "absent")

@@ -159,14 +159,16 @@ TEST_CASE("a CRM rates read fills the event's cells", "[read]") {
 
 TEST_CASE("a curve read fills the event's curve", "[read][term]") {
     fake_link link;
-    link.tails["s-1"] = {
-        session::market_point{.at_ns = 100, .value = 1.5}};
+    link.curve_sets.push_back(session::curve_instant{
+        .label = "USD swaps",
+        .series_id = "curve-1",
+        .as_of_ns = 100,
+        .state_code = "published",
+        .points = {session::curve_point{.pillar = "1Y",
+            .value = 1.5, .numeric = true}}});
 
     const worker::read_request request = worker::curve_request{
-        .key = "curve-1",
-        .label = "USD swaps",
-        .member_ids = {"s-1"},
-        .member_tenors = {"1Y"}};
+        .key = "curve-1", .label = "USD swaps"};
     auto fact = worker::read_event(request, key(), "t-1");
     worker::run_read(link, request, fact);
 

@@ -59,12 +59,12 @@ int host::execute(const std::vector<std::string>& args,
      * Log the configuration and command line arguments.
      */
     if (cfg.logging && !cfg.logging->filename.empty()) {
-        BOOST_LOG_SEV(lg(), info) << "Logging to "
+        ORES_LOG_SEV(lg(), info) << "Logging to "
                                   << (cfg.logging->output_directory
                                          / cfg.logging->filename);
     }
-    BOOST_LOG_SEV(lg(), info) << "Command line arguments: " << args;
-    BOOST_LOG_SEV(lg(), debug) << "Configuration: " << cfg;
+    ORES_LOG_SEV(lg(), info) << "Command line arguments: " << args;
+    ORES_LOG_SEV(lg(), debug) << "Configuration: " << cfg;
 
     /*
      * Execute the application.
@@ -109,8 +109,8 @@ int host::execute(const std::vector<std::string>& args,
             throw;
 
         using boost::diagnostic_information;
-        BOOST_LOG_SEV(lg(), error) << "Error: " << diagnostic_information(*be);
-        BOOST_LOG_SEV(lg(), error) << "Failed to execute application.";
+        ORES_LOG_SEV(lg(), error) << "Error: " << diagnostic_information(*be);
+        ORES_LOG_SEV(lg(), error) << "Failed to execute application.";
         throw;
     }
 }

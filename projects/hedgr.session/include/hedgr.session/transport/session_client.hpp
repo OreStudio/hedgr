@@ -401,6 +401,24 @@ struct surface_grid final {
     std::vector<double> values;
 };
 
+/**
+ * @brief A feed whose live ticks the session's party may watch.
+ *
+ * A tick travels once on its feed's subject, which names no tenant or party, so
+ * the deployment says which feeds a party may watch and the client subscribes
+ * to those.
+ */
+struct watchable_feed final {
+    /** @brief The provider the feed delivers for. */
+    std::string provider_code;
+
+    /** @brief The feed's id, as its tick subject spells it. */
+    std::string feed_id;
+
+    /** @brief The deployment's rank among a provider's feeds; lowest first. */
+    int precedence = 1000;
+};
+
 class HEDGR_SESSION_EXPORT session_client final {
 public:
     /**
@@ -826,6 +844,18 @@ public:
     list_feeds() const;
 
     /**
+     * @brief Reads the feeds the session's party may watch on a screen.
+     *
+     * Asks `marketdata.v1.ops.list_watchable_feeds` for display use. The broker
+     * checks no tick subject, so this answer is what bounds the subscriptions.
+     *
+     * @pre the session is authenticated.
+     * @return the feeds, or why they could not be read.
+     */
+    [[nodiscard]] result<std::vector<watchable_feed>>
+    list_watchable_feeds() const;
+
+    /**
      * @brief Reads the ticks of one span of one series, in one call.
      *
      * Calls the history call with the span half open: a tick at @p from_ns is
@@ -863,17 +893,6 @@ public:
     market_series_points(std::string_view series_id,
         const hedgr::model::domain::market_series_identity& identity = {},
         std::chrono::milliseconds timeout = {}) const;
-
-    /**
-     * @brief Reads at least @p count of a series' newest ticks, if it has them.
-     *
-     * Starts at a minute and widens, see @c read_newest_ticks, so a read that
-     * repeats on a cadence stays small. The read may hold more than @p count.
-     *
-     * @pre the session is authenticated.
-     */
-    [[nodiscard]] result<market_series_read>
-    market_series_tail(std::string_view series_id, std::size_t count) const;
 
     /**
      * @brief One series' ticks from @p from_ns up to @p to_ns.

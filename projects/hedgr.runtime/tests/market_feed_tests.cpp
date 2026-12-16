@@ -1462,6 +1462,44 @@ TEST_CASE("a mini plot opens on the span it was asked for, else the chart defaul
     CHECK(span_of("s-3") == std::int64_t{5} * 60 * 1'000'000'000);
 }
 
+TEST_CASE("a ladder row opens the rates window on its ladder, and turns it",
+    "[feed][rate_ladder]") {
+    world w;
+    w.sign_in("a-1");
+    const auto open_ladder = [&](std::string currency, std::string type,
+                                 std::string label) {
+        command open;
+        open.kind = command_kind::open_window;
+        open.instance_id = instance_id;
+        open.account_id = "a-1";
+        open.new_window_kind = window_kind::rate_ladder;
+        open.currency = std::move(currency);
+        open.instrument_type = std::move(type);
+        open.curve_label = std::move(label);
+        w.push(std::move(open));
+    };
+    const auto ladder = [&] {
+        const auto handle = w.manager->windows().find(
+            std::format("rates:{}:a-1", instance_id));
+        REQUIRE(handle.has_value());
+        const auto* state = std::get_if<hedgr::model::domain::rate_ladder_state>(
+            &w.manager->windows().state(*handle));
+        REQUIRE(state != nullptr);
+        return *state;
+    };
+
+    open_ladder("AUD", "ir_swap", "AUD swaps");
+    CHECK(ladder().currency == "AUD");
+    CHECK(ladder().instrument_type == "ir_swap");
+    CHECK(ladder().label == "AUD swaps");
+
+    /* One rates window per session: a second row turns it, not a second one. */
+    open_ladder("GBP", "ois", "GBP OIS");
+    CHECK(ladder().currency == "GBP");
+    CHECK(ladder().instrument_type == "ois");
+    CHECK(ladder().label == "GBP OIS");
+}
+
 TEST_CASE("removing the account gives back what its mini plots held",
     "[feed][mini_plot]") {
     world w;

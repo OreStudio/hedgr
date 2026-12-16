@@ -115,10 +115,18 @@ public:
     /** @brief What the instance last answered about this session. */
     [[nodiscard]] virtual const session_account& account() const = 0;
 
-    /** @brief Subscribes to @p subject, replacing any previous one. */
+    /**
+     * @brief Subscribes to @p subject for as long as the returned handle lives.
+     *
+     * Each call is its own subscription; one does not replace another.
+     */
     [[nodiscard]] virtual ores::nats::service::subscription subscribe(
         std::string_view subject,
         ores::nats::message_handler handler) const = 0;
+
+    /** @brief The feeds whose live ticks the session's party may watch. */
+    [[nodiscard]] virtual result<std::vector<watchable_feed>>
+    list_watchable_feeds() const = 0;
 
     /** @brief Every configured CRM rate for a party, in one batch call. */
     [[nodiscard]] virtual result<std::vector<session_client::crm_rate>>
@@ -143,10 +151,6 @@ public:
 
     /** @brief The deployment's tenant counts and roster. */
     [[nodiscard]] virtual result<deployment_read> deployment() const = 0;
-
-    /** @brief At least @p count of a series' newest ticks. */
-    [[nodiscard]] virtual result<market_series_read> market_series_tail(
-        std::string_view series_id, std::size_t count) const = 0;
 
     /** @brief The series this login may plot. */
     [[nodiscard]] virtual result<std::vector<market_series_summary>>
@@ -229,15 +233,6 @@ public:
     /** @brief One blueprint's newest surface published at or before an instant. */
     [[nodiscard]] virtual result<surface_grid> published_fx_vol_surface(
         std::string_view blueprint_id, std::int64_t as_of_ns) const = 0;
-
-    /**
-     * @brief A composite object as instants by nodes: the deployment's own
-     * statement of the object's shape.
-     */
-    [[nodiscard]] virtual result<series_evolution> market_series_evolution(
-        std::string_view series_id,
-        const hedgr::model::domain::market_series_identity& identity,
-        std::int64_t from_ns, std::int64_t to_ns) const = 0;
 };
 
 /** @brief Forwards each call to a client it does not own. */
@@ -307,6 +302,11 @@ public:
         return client_.subscribe(subject, std::move(handler));
     }
 
+    [[nodiscard]] result<std::vector<watchable_feed>>
+    list_watchable_feeds() const override {
+        return client_.list_watchable_feeds();
+    }
+
     [[nodiscard]] result<std::vector<session_client::crm_rate>> crm_rates(
         std::string_view party_id, std::string_view crm_name,
         bool reciprocal) const override {
@@ -335,11 +335,6 @@ public:
 
     [[nodiscard]] result<deployment_read> deployment() const override {
         return client_.deployment();
-    }
-
-    [[nodiscard]] result<market_series_read> market_series_tail(
-        std::string_view series_id, std::size_t count) const override {
-        return client_.market_series_tail(series_id, count);
     }
 
     [[nodiscard]] result<std::vector<market_series_summary>> market_series()
@@ -416,14 +411,6 @@ public:
         std::string_view blueprint_id,
         std::int64_t as_of_ns) const override {
         return client_.published_fx_vol_surface(blueprint_id, as_of_ns);
-    }
-
-    [[nodiscard]] result<series_evolution> market_series_evolution(
-        std::string_view series_id,
-        const hedgr::model::domain::market_series_identity& identity,
-        std::int64_t from_ns, std::int64_t to_ns) const override {
-        return client_.market_series_evolution(series_id, identity, from_ns,
-            to_ns);
     }
 
 private:

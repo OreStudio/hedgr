@@ -19,7 +19,7 @@
  */
 #include "hedgr.runtime/service/lock_service.hpp"
 #include "hedgr.store/crypto/secret_box.hpp"
-#include "ores.logging/boost_severity.hpp"
+#include "ores.logging/logger.hpp"
 #include "support.hpp"
 #include <algorithm>
 #include <boost/asio/co_spawn.hpp>
@@ -27,7 +27,6 @@
 #include <boost/asio/post.hpp>
 #include <boost/asio/this_coro.hpp>
 #include <boost/asio/use_awaitable.hpp>
-#include <boost/log/sources/severity_feature.hpp>
 #include <format>
 #include <string>
 #include <utility>
@@ -104,7 +103,7 @@ lock_service::store_credential(const command::command& cmd) {
         static_cast<void>(accounts_.upsert(row));
     }
 
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Stored a password for account '" << cmd.account_id << "'";
     return std::nullopt;
 }
@@ -112,14 +111,14 @@ lock_service::store_credential(const command::command& cmd) {
 void lock_service::store_party(std::string_view account_id,
     std::string_view party_id) {
     if (!account_repo_) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Cannot remember party '" << party_id << "' for account '"
             << account_id << "': the store is not open";
         return;
     }
 
     if (auto saved = account_repo_->set_party(account_id, party_id); !saved) {
-        BOOST_LOG_SEV(lg(), ores::logging::error)
+        ORES_LOG_SEV(lg(), ores::logging::error)
             << "Could not remember party '" << party_id << "' for account '"
             << account_id << "': " << saved.error().message;
         return;
@@ -136,7 +135,7 @@ void lock_service::store_party(std::string_view account_id,
         static_cast<void>(accounts_.upsert(std::move(row)));
     }
 
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Account '" << account_id << "' now acts as party '" << party_id
         << "' on every sign-in";
 }
@@ -161,7 +160,7 @@ void lock_service::remember(std::string account_id,
             master_password.clear();
 
             if (!sealed) {
-                BOOST_LOG_SEV(lg(), ores::logging::error)
+                ORES_LOG_SEV(lg(), ores::logging::error)
                     << "Could not seal the password for account '"
                     << account_id << "'";
                 co_return;

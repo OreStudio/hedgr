@@ -20,10 +20,9 @@
 #include "hedgr.runtime/service/catalogue_service.hpp"
 #include "hedgr.model/domain/window.hpp"
 #include "hedgr.runtime/seed/seeder.hpp"
-#include "ores.logging/boost_severity.hpp"
+#include "ores.logging/logger.hpp"
 #include "support.hpp"
 #include <algorithm>
-#include <boost/log/sources/severity_feature.hpp>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -215,7 +214,7 @@ void catalogue_service::raise(model_state::condition_key key,
     refusals_.push_back(refusal{std::move(key), std::move(message)});
 }
 void catalogue_service::do_save_instance(const command::command& cmd) {
-    BOOST_LOG_SEV(lg(), ores::logging::info) << "Save instance " << cmd.instance_row.name << "";
+    ORES_LOG_SEV(lg(), ores::logging::info) << "Save instance " << cmd.instance_row.name << "";
     if (!instance_repo_) {
         raise({condition_source::instance, cmd.instance_row.id},
             "cannot save an instance: the store is not open");
@@ -272,7 +271,7 @@ void catalogue_service::do_save_instance(const command::command& cmd) {
 }
 
 void catalogue_service::do_remove_instance(const command::command& cmd) {
-    BOOST_LOG_SEV(lg(), ores::logging::info) << "Remove instance " << cmd.instance_id << "";
+    ORES_LOG_SEV(lg(), ores::logging::info) << "Remove instance " << cmd.instance_id << "";
     /*
      * The interface names the row by id and the row itself also carries one, so
      * either is accepted rather than dropping a removal that named the
@@ -372,7 +371,7 @@ void catalogue_service::do_remove_instance(const command::command& cmd) {
 }
 
 void catalogue_service::do_save_account(const command::command& cmd) {
-    BOOST_LOG_SEV(lg(), ores::logging::info) << "Save account " << cmd.account_row.principal << "";
+    ORES_LOG_SEV(lg(), ores::logging::info) << "Save account " << cmd.account_row.principal << "";
     if (!account_repo_) {
         raise({condition_source::account, cmd.account_row.id},
             "cannot save an account: the store is not open");
@@ -415,7 +414,7 @@ void catalogue_service::do_save_account(const command::command& cmd) {
 }
 
 void catalogue_service::do_remove_account(const command::command& cmd) {
-    BOOST_LOG_SEV(lg(), ores::logging::info) << "Remove account " << cmd.account_id << "";
+    ORES_LOG_SEV(lg(), ores::logging::info) << "Remove account " << cmd.account_id << "";
     const std::string id = cmd.account_id.empty() ? cmd.account_row.id
                                                   : cmd.account_id;
     if (id.empty()) {
@@ -454,7 +453,7 @@ void catalogue_service::do_remove_account(const command::command& cmd) {
 }
 
 void catalogue_service::do_save_folder(const command::command& cmd) {
-    BOOST_LOG_SEV(lg(), ores::logging::info) << "Save folder " << cmd.folder_row.name << "";
+    ORES_LOG_SEV(lg(), ores::logging::info) << "Save folder " << cmd.folder_row.name << "";
     if (!folder_repo_) {
         raise({condition_source::folder, cmd.folder_row.id},
             "cannot save a folder: the store is not open");
@@ -544,7 +543,7 @@ void catalogue_service::do_save_folder(const command::command& cmd) {
 }
 
 void catalogue_service::do_remove_folder(const command::command& cmd) {
-    BOOST_LOG_SEV(lg(), ores::logging::info) << "Remove folder " << cmd.folder_row.id << "";
+    ORES_LOG_SEV(lg(), ores::logging::info) << "Remove folder " << cmd.folder_row.id << "";
     if (!folder_repo_) {
         raise({condition_source::folder, cmd.folder_row.id},
             "cannot remove a folder: the store is not open");
@@ -701,7 +700,7 @@ void catalogue_service::rehome_leaves(const std::vector<std::string>& folder_ids
 }
 
 void catalogue_service::do_save_label(const command::command& cmd) {
-    BOOST_LOG_SEV(lg(), ores::logging::info) << "Save label " << cmd.label_row.name << "";
+    ORES_LOG_SEV(lg(), ores::logging::info) << "Save label " << cmd.label_row.name << "";
     if (!label_repo_) {
         raise({condition_source::label, cmd.label_row.id},
             "cannot save a label: the store is not open");
@@ -740,7 +739,7 @@ void catalogue_service::do_save_label(const command::command& cmd) {
 }
 
 void catalogue_service::do_remove_label(const command::command& cmd) {
-    BOOST_LOG_SEV(lg(), ores::logging::info) << "Remove label " << cmd.label_row.id << "";
+    ORES_LOG_SEV(lg(), ores::logging::info) << "Remove label " << cmd.label_row.id << "";
     if (!label_repo_) {
         raise({condition_source::label, cmd.label_row.id},
             "cannot remove a label: the store is not open");
@@ -872,7 +871,7 @@ void catalogue_service::do_detach_label(const command::command& cmd) {
 }
 
 void catalogue_service::do_save_shortcut(const command::command& cmd) {
-    BOOST_LOG_SEV(lg(), ores::logging::info) << "Save shortcut " << cmd.shortcut_row.id << "";
+    ORES_LOG_SEV(lg(), ores::logging::info) << "Save shortcut " << cmd.shortcut_row.id << "";
     if (!shortcut_repo_) {
         raise({condition_source::shortcut, cmd.shortcut_row.id},
             "cannot save a shortcut: the store is not open");
@@ -914,7 +913,7 @@ void catalogue_service::do_save_shortcut(const command::command& cmd) {
 }
 
 void catalogue_service::do_remove_shortcut(const command::command& cmd) {
-    BOOST_LOG_SEV(lg(), ores::logging::info) << "Remove shortcut " << cmd.shortcut_row.id << "";
+    ORES_LOG_SEV(lg(), ores::logging::info) << "Remove shortcut " << cmd.shortcut_row.id << "";
     if (!shortcut_repo_) {
         raise({condition_source::shortcut, cmd.shortcut_row.id},
             "cannot remove a shortcut: the store is not open");

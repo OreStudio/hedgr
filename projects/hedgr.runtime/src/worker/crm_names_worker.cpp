@@ -26,7 +26,7 @@ void run_crm_names_read(session::transport::session_link& link,
     std::string_view party, model::event::event& answer) {
     const auto names = link.crm_names(party);
     if (!names) {
-        answer.message = names.error().message;
+        answer.message = hedgr::session::transport::describe(names.error());
         return;
     }
     answer.crm_names = *names;

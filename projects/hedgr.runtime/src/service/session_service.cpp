@@ -20,10 +20,9 @@
 #include "hedgr.runtime/service/session_service.hpp"
 #include "hedgr.runtime/manager/connection_options.hpp"
 #include "hedgr.runtime/worker/session_actor.hpp"
-#include "ores.logging/boost_severity.hpp"
+#include "ores.logging/logger.hpp"
 #include "support.hpp"
 #include <algorithm>
-#include <boost/log/sources/severity_feature.hpp>
 #include <format>
 #include <utility>
 
@@ -179,7 +178,7 @@ session_effect session_service::connect(const model::command::command& cmd) {
         return effect;
     }
 
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Sign-in requested for '" << cmd.account_id << "' on '"
         << cmd.instance_id << "'";
 
@@ -252,7 +251,7 @@ session_effect session_service::connect(const model::command::command& cmd) {
                 deps_->remember(cmd.account_id,
                     std::string{cmd.password.view()});
         } else if (cmd.remember) {
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Not remembering the password for '" << cmd.account_id
                 << "': the store is not unlocked";
         }
@@ -303,7 +302,7 @@ session_effect session_service::connect(const model::command::command& cmd) {
                 "cannot connect to {}: the account has no stored credential and "
                 "no password was supplied",
                 instance_row->name)});
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Cannot sign in to '" << instance_row->name
             << "': account '" << cmd.account_id
             << "' has no stored credential and no password was supplied";
@@ -378,7 +377,7 @@ session_effect session_service::select_party(
         return effect;
     }
 
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Session '" << cmd.instance_id << "' / '" << cmd.account_id
         << "' asked to act as party '" << cmd.party_id << "', from '"
         << deps_->sessions.party_id(*handle) << "'";
@@ -390,7 +389,7 @@ session_effect session_service::select_party(
      * "this is my party" stick when it happens to be the deployment's default.
      */
     if (cmd.party_id == deps_->sessions.party_id(*handle)) {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Session '" << cmd.instance_id << "' / '" << cmd.account_id
             << "' already acts as that party; the choice is remembered without "
                "asking the instance";
@@ -528,7 +527,7 @@ std::optional<session_effect> session_service::apply(
             row != nullptr && !row->party_id.empty()
             && row->party_id != ev.party_id) {
             if (model::event::holds_party(ev.parties, row->party_id)) {
-                BOOST_LOG_SEV(lg(), ores::logging::info)
+                ORES_LOG_SEV(lg(), ores::logging::info)
                     << "Session '" << ev.instance_id << "' / '"
                     << ev.account_id << "' signed in as party '" << ev.party_id
                     << "' and will act as the remembered party '"
@@ -536,7 +535,7 @@ std::optional<session_effect> session_service::apply(
                 effect.party = session_effect::party_switch{ev.instance_id,
                     ev.account_id, row->party_id};
             } else {
-                BOOST_LOG_SEV(lg(), ores::logging::warn)
+                ORES_LOG_SEV(lg(), ores::logging::warn)
                     << "Session '" << ev.instance_id << "' / '"
                     << ev.account_id << "' remembers party '" << row->party_id
                     << "', which this login may no longer act as; it stays on '"
@@ -566,7 +565,7 @@ std::optional<session_effect> session_service::apply(
         effect.reads.push_back(
             {session_effect::read_start::kind::market_catalogue, ev.instance_id,
                 ev.account_id, {}});
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Session '" << ev.instance_id << "' / '" << ev.account_id
             << "' now acts as party '" << ev.party_id << "'";
 
@@ -595,7 +594,7 @@ std::optional<session_effect> session_service::apply(
          * because an outage that is only in the log is invisible on a desk that
          * draws its last numbers whether or not anything is still arriving.
          */
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Session '" << ev.instance_id << "' / '" << ev.account_id
             << "' lost its connection";
         effect.conditions.push_back({
@@ -607,7 +606,7 @@ std::optional<session_effect> session_service::apply(
         break;
     }
     case model::event::event_kind::link_restored:
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Session '" << ev.instance_id << "' / '" << ev.account_id
             << "' answered again";
         effect.conditions.push_back({
@@ -619,7 +618,7 @@ std::optional<session_effect> session_service::apply(
         break;
     case model::event::event_kind::deployment_snapshot:
         deps_->sessions.set_deployment(*handle, ev.deployment);
-        BOOST_LOG_SEV(lg(), ores::logging::debug)
+        ORES_LOG_SEV(lg(), ores::logging::debug)
             << "Applied a deployment snapshot for '" << ev.instance_id
             << "' / '" << ev.account_id << "'";
         break;
@@ -636,13 +635,23 @@ std::optional<session_effect> session_service::apply(
         retire(ev.instance_id, ev.account_id);
 
         /*
-         * The sentence a person reads stays first and the code follows it in
-         * brackets, so the tooltip carries both: the sentence says who to ask,
-         * the code says what to tell them.
+         * The sentence a person reads stays first, the instance's own reason
+         * follows it when it says something the sentence does not, and the
+         * code closes it in brackets: the sentence says what to do, the reason
+         * says why, and the code says what to tell an administrator. The
+         * reason is the one part only the instance knows - "rejected the
+         * credentials" without "account locked" sends a person to retype a
+         * password that was right.
          */
-        deps_->sessions.set_last_error(*handle,
-            ev.code.empty() ? ev.message
-                            : std::format("{} ({})", ev.message, ev.code));
+        {
+            std::string text = ev.message;
+            if (!ev.payload.empty() && ev.payload != ev.message)
+                text = text.empty() ? ev.payload
+                                    : std::format("{}: {}", text, ev.payload);
+            if (!ev.code.empty())
+                text = std::format("{} ({})", text, ev.code);
+            deps_->sessions.set_last_error(*handle, text);
+        }
         break;
     case model::event::event_kind::probe_result:
     case model::event::event_kind::store_unlocked:

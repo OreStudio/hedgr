@@ -29,7 +29,7 @@
 
 #include "hedgr.ui/sound/pack.hpp"
 #include "hedgr.ui/sound/player.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 
 #include <chrono>
 #include <condition_variable>
@@ -132,12 +132,12 @@ public:
             return true;
         ma_engine_config config = ma_engine_config_init();
         if (ma_engine_init(&config, &engine_) != MA_SUCCESS) {
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "No audio output device; sounds will be silent";
             return false;
         }
         ready_ = true;
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Audio output opened";
         return true;
     }
@@ -158,14 +158,14 @@ public:
         if (ma_sound_init_from_file(&engine_, held->file.c_str(),
                 MA_SOUND_FLAG_DECODE, nullptr, nullptr, &held->sound)
             != MA_SUCCESS) {
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Could not preload " << held->file;
             return;
         }
         held->ready = true;
         const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - began);
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Intro audio: preloaded " << held->file << " in " << took.count()
             << " ms";
         preloaded_.push_back(std::move(held));
@@ -189,7 +189,7 @@ public:
             ma_sound_seek_to_pcm_frame(&held->sound, 0);
             const ma_result started = ma_sound_start(&held->sound);
             const auto returned = now_ns();
-            BOOST_LOG_SEV(lg(), ores::logging::info)
+            ORES_LOG_SEV(lg(), ores::logging::info)
                 << "Intro audio: ma_sound_start called at " << began
                 << " ns, returned at " << returned << " ns ("
                 << (returned - began) / 1'000'000 << " ms), result " << started
@@ -197,10 +197,10 @@ public:
                 << " ms";
             return;
         }
-        BOOST_LOG_SEV(lg(), ores::logging::debug) << "Playing " << text;
+        ORES_LOG_SEV(lg(), ores::logging::debug) << "Playing " << text;
         if (ma_engine_play_sound(&engine_, text.c_str(), nullptr)
             != MA_SUCCESS) {
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Could not play " << text;
         }
     }
@@ -215,7 +215,7 @@ public:
         const std::int64_t frames =
             static_cast<std::int64_t>(device->playback.internalPeriodSizeInFrames)
             * static_cast<std::int64_t>(device->playback.internalPeriods);
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Intro audio: output " << device->playback.internalSampleRate
             << " Hz, period " << device->playback.internalPeriodSizeInFrames
             << " frames x " << device->playback.internalPeriods

@@ -85,39 +85,19 @@ struct surface_request final {
     std::int64_t as_of_ns = 0;
 };
 
-/** @brief One curve, either published or assembled from its tenors' ticks. */
+/**
+ * @brief One curve the deployment publishes.
+ *
+ * A published curve is one object the deployment calibrates and states at an
+ * instant, read in a call of its own, so the key that names it is all the read
+ * needs.
+ */
 struct curve_request final {
-    /** @brief The curve's key: a published series, or the tick curve's. */
+    /** @brief The key the deployment publishes the curve under. */
     std::string key;
 
     /** @brief The curve's label, for the event and its log line. */
     std::string label;
-
-    /**
-     * @brief Whether the deployment publishes this curve.
-     *
-     * A published curve is one object the deployment calibrates and states at
-     * an instant, read in a call of its own. Everything else is assembled from
-     * the ticks of one series per tenor, which is the older source and is read
-     * while a deployment publishes nothing for the curve.
-     */
-    bool published = false;
-
-    /** @brief The series of each tenor, in the order the table shows them. */
-    std::vector<std::string> member_ids;
-
-    /** @brief The tenor each member is plotted under. */
-    std::vector<std::string> member_tenors;
-
-    /**
-     * @brief The typed identity of a member whose ladder is its own shape.
-     *
-     * A member with no tenor of its own is one series that carries the whole
-     * ladder. The deployment states that shape: the evolution read declares the
-     * object's axes and every node on them, then one value per node per instant,
-     * which is the term structure itself. Empty for the other kind of member.
-     */
-    hedgr::model::domain::market_series_identity member_identity;
 };
 
 /** @brief The series the deployment publishes, and their providers. */

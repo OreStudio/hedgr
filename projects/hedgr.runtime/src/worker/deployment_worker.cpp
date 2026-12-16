@@ -20,7 +20,7 @@
 #include "hedgr.runtime/worker/deployment_worker.hpp"
 #include "hedgr.model/event/event.hpp"
 #include "hedgr.session/transport/session_link.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <chrono>
 #include <string>
 
@@ -52,7 +52,7 @@ namespace transport = hedgr::session::transport;
 void run_deployment_read(transport::session_link& link, event::event& answer) {
     auto& snapshot = answer.deployment;
 
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Reading the deployment for '" << answer.instance_id << "' / '"
         << answer.account_id << "'";
 
@@ -77,12 +77,12 @@ void run_deployment_read(transport::session_link& link, event::event& answer) {
     }
 
     if (!snapshot.failure.empty()) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The deployment read for '" << answer.instance_id
             << "' failed while " << snapshot.failing_read << ": "
             << snapshot.failure;
     } else {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Deployment read for '" << answer.instance_id << "' returned "
             << snapshot.tenant_total << " tenants";
     }

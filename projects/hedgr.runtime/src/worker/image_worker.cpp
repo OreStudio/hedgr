@@ -28,7 +28,7 @@ void run_image_read(session::transport::session_link& link,
         answer.mime_type = image->mime_type;
         answer.bytes = image->data;
     } else {
-        answer.message = image.error().message;
+        answer.message = hedgr::session::transport::describe(image.error());
     }
 }
 

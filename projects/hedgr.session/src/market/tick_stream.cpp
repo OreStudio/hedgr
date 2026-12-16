@@ -18,12 +18,13 @@
  *
  */
 #include "hedgr.session/market/tick_stream.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include "ores.marketdata.api/datum/market_datum.hpp"
 #include "ores.marketdata.api/domain/tick_subjects.hpp"
 #include "ores.marketdata.api/messaging/operations_protocol.hpp"
 #include "ores.marketdata.api/datum/oresmd_uri_codec.hpp"
 #include "ores.nats/domain/wire_codec.hpp"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -37,6 +38,22 @@ namespace {
     static auto instance =
         make_logger("hedgr.session.market.tick_stream");
     return instance;
+}
+
+/**
+ * @brief Every tick of one feed: its subject prefix with a wildcard after it.
+ *
+ * The prefix is spelled the way the deployment's feed_series_subject() spells
+ * it, so the wildcard covers every instrument type, series and coordinate the
+ * feed carries.
+ */
+[[nodiscard]] std::string feed_watch_subject(
+    const hedgr::session::transport::watchable_feed& feed) {
+    std::string subject(ores::marketdata::messaging::market_tick::nats_subject);
+    subject.append(".").append(
+        ores::marketdata::domain::subject_token(feed.provider_code));
+    subject.append(".").append(feed.feed_id);
+    return subject.append(".>");
 }
 
 }
@@ -109,18 +126,18 @@ bool market_tick_stream::connect() {
     last_error_.clear();
     if (auto opened = link_.connect(); !opened) {
         last_error_ = opened.error().message;
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Tick stream could not connect: " << last_error_;
         return false;
     }
     if (auto resumed = link_.resume(token_, principal_); !resumed) {
         last_error_ = resumed.error().message;
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Tick stream could not resume the session: " << last_error_;
         link_.disconnect();
         return false;
     }
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Tick stream connected for party '" << party_id_ << "'";
     return true;
 }
@@ -135,12 +152,27 @@ void market_tick_stream::disconnect() {
      * that is running, so the connection closes under no handler and the
      * caller's state is free to go once this returns.
      */
-    subscription_.reset();
+    subscriptions_.clear();
+    subscribed_ = false;
     link_.disconnect();
 }
 
 void market_tick_stream::set_token(std::string token) {
     token_ = std::move(token);
+}
+
+std::vector<transport::watchable_feed>
+feeds_to_watch(const std::vector<transport::watchable_feed>& offered) {
+    std::vector<transport::watchable_feed> chosen;
+    for (const auto& feed : offered) {
+        const auto held = std::find_if(chosen.begin(), chosen.end(),
+            [&](const auto& c) { return c.provider_code == feed.provider_code; });
+        if (held == chosen.end())
+            chosen.push_back(feed);
+        else if (feed.precedence < held->precedence)
+            *held = feed;
+    }
+    return chosen;
 }
 
 bool market_tick_stream::subscribe(tick_handler handler) {
@@ -149,28 +181,60 @@ bool market_tick_stream::subscribe(tick_handler handler) {
         return false;
     }
 
+    const auto now = std::chrono::steady_clock::now();
+    if (now < feed_retry_at_)
+        return false;
+
+    const auto feeds = link_.list_watchable_feeds();
+    if (!feeds) {
+        last_error_ = transport::describe(feeds.error());
+        feed_backoff_ = std::min(std::max(feed_backoff_ * 2,
+                                     std::chrono::seconds{2}),
+            std::chrono::seconds{300});
+        feed_retry_at_ = now + feed_backoff_;
+        ORES_LOG_SEV(lg(), ores::logging::warn)
+            << "Could not ask which feeds party '" << party_id_
+            << "' may watch: " << last_error_ << "; asking again in "
+            << feed_backoff_.count() << " s";
+        return false;
+    }
+    feed_backoff_ = std::chrono::seconds{0};
+    const auto chosen = feeds_to_watch(*feeds);
+
     try {
-        const auto subject =
-            ores::marketdata::domain::market_tick_subject_all(tenant_id_,
-                party_id_);
+        /*
+         * The handler is shared by every feed's subscription: a tick is
+         * decoded the same whichever feed carried it, and the first one that
+         * cannot be decoded is reported once for the stream, not once a feed.
+         */
         auto warned = std::make_shared<std::atomic<bool>>(false);
-        auto subscription = link_.subscribe(subject,
-            [handler = std::move(handler), warned, subject,
-                codec = codec_](ores::nats::message msg) {
-                if (auto tick = decode_tick(msg.data, codec)) {
-                    handler(*tick);
-                } else if (!warned->exchange(true)) {
-                    BOOST_LOG_SEV(lg(), ores::logging::warn)
-                        << "Could not decode a market tick on '" << subject
-                        << "' (" << msg.data.size() << " bytes)";
-                }
-            });
-        subscription_.reset();
-        subscription_.emplace(std::move(subscription));
+        auto shared_handler = std::make_shared<tick_handler>(std::move(handler));
+        std::vector<ores::nats::service::subscription> subscriptions;
+        subscriptions.reserve(chosen.size());
+        for (const auto& feed : chosen) {
+            auto subject = feed_watch_subject(feed);
+            subscriptions.push_back(link_.subscribe(subject,
+                [shared_handler, warned, subject,
+                    codec = codec_](ores::nats::message msg) {
+                    if (auto tick = decode_tick(msg.data, codec)) {
+                        (*shared_handler)(*tick);
+                    } else if (!warned->exchange(true)) {
+                        ORES_LOG_SEV(lg(), ores::logging::warn)
+                            << "Could not decode a market tick on '" << subject
+                            << "' (" << msg.data.size() << " bytes)";
+                    }
+                }));
+        }
+        subscriptions_ = std::move(subscriptions);
+        subscribed_ = true;
+        ORES_LOG_SEV(lg(), ores::logging::info)
+            << "Tick stream watches " << subscriptions_.size()
+            << " feeds for party '" << party_id_ << "' of tenant '"
+            << tenant_id_ << "'";
         return true;
     } catch (const std::exception& e) {
         last_error_ = e.what();
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Tick subscription failed: " << last_error_;
         return false;
     }
