@@ -421,8 +421,9 @@ TEST_CASE("live market window: what each curve instrument opens",
             [&](const auto& r) { return r.id == series_id; });
         if (row == catalogue.series.end()) {
             /*
-             * The browser opens this as a single series with no members, and
-             * the term-structure read indexes the first member's tenor.
+             * The browser opens this with no members, which the term-structure
+             * read takes as a published curve under the series id: a curve the
+             * published list does not name.
              */
             ++unlisted;
             std::printf("  unlisted '%s' source %.*s\n", instrument.name.c_str(),
