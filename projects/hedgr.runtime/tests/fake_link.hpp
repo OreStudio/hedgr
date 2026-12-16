@@ -53,6 +53,8 @@ struct fake_session_link final : session::transport::session_link {
     std::vector<hedgr::model::domain::market_provider_row> providers;
     std::vector<hedgr::model::domain::market_feed_row> feeds;
     std::vector<session::transport::watchable_feed> watchable_feeds;
+    std::optional<session::transport::session_error> watchable_feeds_error;
+    mutable int feed_reads = 0;
     std::vector<hedgr::model::domain::market_instrument> instruments;
     hedgr::model::domain::rate_ladder ladder;
     hedgr::model::domain::fx_montage montage;
@@ -170,6 +172,9 @@ struct fake_session_link final : session::transport::session_link {
     [[nodiscard]] session::transport::result<
         std::vector<session::transport::watchable_feed>>
     list_watchable_feeds() const override {
+        ++feed_reads;
+        if (watchable_feeds_error)
+            return std::unexpected(*watchable_feeds_error);
         return watchable_feeds;
     }
 

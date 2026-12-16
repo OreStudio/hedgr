@@ -25,6 +25,7 @@
 #include "hedgr.session/transport/session_options.hpp"
 #include "ores.nats/domain/wire_codec.hpp"
 #include "ores.nats/service/subscription.hpp"
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -71,6 +72,17 @@ struct tick final {
 
 /** @brief What to do with each tick, on the NATS dispatch thread. */
 using tick_handler = std::function<void(const tick&)>;
+
+/**
+ * @brief The feeds to watch out of those the deployment offers: one a provider.
+ *
+ * The system tenant is offered every feed, and two feeds of one provider carry
+ * the same series, so watching both would interleave their values in one line.
+ * The feed of lowest precedence is the deployment's first choice. A provider
+ * keeps the place of its first feed in the answer.
+ */
+[[nodiscard]] HEDGR_SESSION_EXPORT std::vector<transport::watchable_feed>
+feeds_to_watch(const std::vector<transport::watchable_feed>& offered);
 
 /**
  * @brief Decodes one tick payload, or nothing when it is unusable.
@@ -152,7 +164,14 @@ public:
      * A tick travels once on its feed's subject, which names no party, so this
      * asks the deployment which feeds the party may watch and subscribes to
      * every tick of each. A party that may watch none is subscribed to nothing,
-     * and that is still a subscription made.
+     * and that is still a subscription made. Where the answer offers more than
+     * one feed of a provider, which only the system tenant is given, the one
+     * of lowest precedence is watched, so one series is not fed by two.
+     *
+     * A refused or unanswered feed read is not asked again at once: the next
+     * attempts wait two seconds, then twice as long each time, up to five
+     * minutes, and return false without a request until then. A caller that
+     * retries on a short cadence then costs the deployment nothing.
      *
      * @param handler called on the NATS dispatch thread for every tick.
      * @return whether the subscription was made.
@@ -185,6 +204,12 @@ private:
     std::string last_error_;
     std::vector<ores::nats::service::subscription> subscriptions_;
     bool subscribed_ = false;
+
+    /** @brief How long the last failed feed read holds off the next one. */
+    std::chrono::seconds feed_backoff_{0};
+
+    /** @brief When the feeds may be asked for again. */
+    std::chrono::steady_clock::time_point feed_retry_at_{};
 };
 
 }

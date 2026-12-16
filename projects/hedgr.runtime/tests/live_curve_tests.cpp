@@ -238,12 +238,11 @@ TEST_CASE("live curve: the rungs a curve's series name", "[.live-curve-shape]") 
  * What every curve instrument in the market window opens, read as the window
  * reads it.
  *
- * The browser opens a curve instrument as the deployment's published curve
- * when the catalogue lists its source under the published curves, and
- * otherwise refuses it in the window. This replays that choice for each curve
- * instrument - the same catalogue read and the same source choice - and issues
- * the read a published-curve window would, so a refusal, or a curve row the
- * deployment never published, is seen here before a person opens the row.
+ * The browser opens every curve instrument as the deployment's published
+ * curve under the source it opens through, and the window draws the curve or
+ * the deployment's refusal. This replays that for each curve instrument - the
+ * same source choice and the same published read - so a curve the deployment
+ * has not published is seen here before a person opens the row.
  *
  * Hidden, with the live environment:
  *
@@ -299,24 +298,11 @@ TEST_CASE("live market window: what each curve instrument opens",
 
     std::size_t opened = 0;
     std::size_t no_source = 0;
-    std::vector<std::string> not_published;
     std::map<std::string, std::vector<std::string>> refused;
     for (const auto& instrument : *instruments) {
         const auto series_id = hedgr::ui::render::opening_source_of(instrument);
         if (series_id.empty()) {
             ++no_source;
-            continue;
-        }
-        const auto curve = std::find_if(catalogue.published_curves.begin(),
-            catalogue.published_curves.end(),
-            [&](const auto& held) { return held.series_id == series_id; });
-        if (curve == catalogue.published_curves.end()) {
-            const auto row = std::find_if(catalogue.series.begin(),
-                catalogue.series.end(),
-                [&](const auto& held) { return held.id == series_id; });
-            not_published.push_back(std::format("{} ({})", instrument.name,
-                row == catalogue.series.end() ? std::string{series_id}
-                                              : row->uri));
             continue;
         }
 
@@ -330,27 +316,28 @@ TEST_CASE("live market window: what each curve instrument opens",
             ++opened;
             continue;
         }
-        refused[answer.message].push_back(instrument.name);
+        const auto row = std::find_if(catalogue.series.begin(),
+            catalogue.series.end(),
+            [&](const auto& held) { return held.id == series_id; });
+        refused[answer.message].push_back(std::format("{} ({})",
+            instrument.name,
+            row == catalogue.series.end() ? std::string{series_id} : row->uri));
     }
 
     std::size_t refused_count = 0;
     for (const auto& [reason, names] : refused) {
         refused_count += names.size();
         std::printf("refused x%zu: %s\n", names.size(), reason.c_str());
-        for (std::size_t i = 0; i < names.size() && i < 3; ++i)
-            std::printf("    %s\n", names[i].c_str());
+        for (const auto& name : names)
+            std::printf("    %s\n", name.c_str());
     }
-    for (const auto& name : not_published)
-        std::printf("  not published: %s\n", name.c_str());
-    std::printf("%zu curve instruments: %zu opened, %zu refused, %zu not "
-                "published, %zu without a source\n",
-        instruments->size(), opened, refused_count, not_published.size(),
-        no_source);
+    std::printf("%zu curve instruments: %zu opened, %zu refused, %zu without "
+                "a source\n",
+        instruments->size(), opened, refused_count, no_source);
     std::fflush(stdout);
     session.disconnect();
 
     CHECK(refused_count == 0);
-    CHECK(not_published.empty());
     CHECK(no_source == 0);
 }
 

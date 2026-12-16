@@ -317,25 +317,49 @@ void request_vol_surface_window(const render_input& input,
         return {};
     }
 
+    if (instrument.kind == "ladder") {
+        if (instrument.currency.empty())
+            return refuse(std::format("'{}' cannot be opened: the deployment "
+                                      "names no currency for this ladder.",
+                instrument.name));
+        command request;
+        request.kind = command_kind::open_window;
+        request.new_window_kind = domain::window_kind::rate_ladder;
+        request.instance_id = instance_id;
+        request.account_id = account_id;
+        request.series_label = instrument.name;
+        request.curve_label = instrument.name;
+        request.currency = instrument.currency;
+        request.instrument_type = instrument.instrument_type;
+        request.forward_start = instrument.forward_start;
+        ORES_LOG_SEV(lg(), ores::logging::info)
+            << "Ladder instrument '" << instrument.name << "' opens the "
+            << instrument.currency << " " << instrument.instrument_type
+            << " ladder";
+        input.commands.push(std::move(request));
+        return {};
+    }
+
     if (instrument.kind != "curve")
         return refuse(std::format("'{}' cannot be opened: Hedgr has no window "
                                   "for instruments of kind '{}'.",
             instrument.name, instrument.kind));
 
-    if (!published_under(catalogue, source->series_id)) {
-        if (!catalogue->published_error.empty())
-            return refuse(std::format("'{}' cannot be opened: the published "
-                                      "curves could not be read ({}).",
-                instrument.name, catalogue->published_error));
-        return refuse(std::format("'{}' cannot be opened: the deployment "
-                                  "lists it as a curve but has published no "
-                                  "curve for it yet (series {}).",
-            instrument.name, source->series_id));
-    }
+    /*
+     * The window asks the deployment for the curve itself rather than this
+     * checking the catalogue's list of published curves first: that list is
+     * one capped read taken when the catalogue was, so a curve published since,
+     * or past the cap, would be refused here as one that does not exist. A
+     * curve that has no published state is said by the window, in the
+     * deployment's answer.
+     */
     ORES_LOG_SEV(lg(), ores::logging::info)
         << "Curve instrument '" << instrument.name
         << "' opens as the published curve under '" << source->series_id
-        << "'";
+        << "'"
+        << (published_under(catalogue, source->series_id)
+                   ? ""
+                   : " (not among the catalogue's published curves)");
     request_published_curve_window(input, session,
         domain::published_curve{.label = instrument.name,
             .series_id = source->series_id});

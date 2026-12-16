@@ -2216,7 +2216,8 @@ session_client::list_watchable_feeds() const {
         for (const auto& feed : answer->feeds) {
             feeds.push_back(watchable_feed{
                 .provider_code = feed.provider_code,
-                .feed_id = feed.feed_id});
+                .feed_id = feed.feed_id,
+                .precedence = feed.precedence});
         }
         ORES_LOG_SEV(lg(), ores::logging::info)
             << "The party may watch " << feeds.size() << " feeds on '"

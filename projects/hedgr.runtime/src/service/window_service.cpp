@@ -118,8 +118,8 @@ default_state_for(domain::window_kind kind, std::string_view last_error,
         /*
          * A ladder opened from the menu names no currency: it opens and asks
          * which one, because that is the first of the two clicks. One opened
-         * from a row arrives with the row's label and its currency in the
-         * series id, which the caller sets for a ladder it already knows.
+         * from a row carries its currency, instrument and forward start on the
+         * command, and open_window copies them in.
          */
         domain::rate_ladder_state ladder;
         ladder.label = series_label.empty() ? "Rates"
@@ -391,6 +391,25 @@ open_outcome window_service::open(const command::command& cmd) {
              * made, and without it the window draws the session-loss state
              * forever while its session is live beside it.
              */
+            /*
+             * One rates window per session: a ladder row opened while it is
+             * up turns the window to that ladder rather than opening another.
+             */
+            if (auto* ladder = std::get_if<domain::rate_ladder_state>(
+                    &windows_.state(*existing));
+                ladder != nullptr && !cmd.currency.empty()) {
+                ladder->currency = cmd.currency;
+                ladder->instrument_type = cmd.instrument_type;
+                ladder->forward_start = cmd.forward_start;
+                ladder->label = cmd.curve_label;
+                if (auto saved =
+                        window_repo_->save(windows_.spec(*existing, sessions_));
+                    !saved)
+                    outcome.refused = refusal{{condition_source::window, key},
+                        store_failure(std::format("cannot save window {}", key),
+                            saved.error())};
+            }
+
             if (const auto session =
                     sessions_.find(cmd.instance_id, cmd.account_id)) {
                 windows_.bind_session(*existing, *session);
@@ -438,6 +457,14 @@ open_outcome window_service::open(const command::command& cmd) {
         auto& surface = std::get<domain::vol_surface_state>(spec.state);
         surface.base_currency = cmd.base_currency;
         surface.quote_currency = cmd.quote_currency;
+    }
+    if (cmd.new_window_kind == domain::window_kind::rate_ladder
+        && !cmd.currency.empty()) {
+        auto& ladder = std::get<domain::rate_ladder_state>(spec.state);
+        ladder.currency = cmd.currency;
+        ladder.instrument_type = cmd.instrument_type;
+        ladder.forward_start = cmd.forward_start;
+        ladder.label = cmd.curve_label;
     }
 
     if (const auto session = sessions_.find(cmd.instance_id, cmd.account_id))

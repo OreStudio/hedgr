@@ -24,6 +24,7 @@
 #include "ores.marketdata.api/messaging/operations_protocol.hpp"
 #include "ores.marketdata.api/datum/oresmd_uri_codec.hpp"
 #include "ores.nats/domain/wire_codec.hpp"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -160,20 +161,45 @@ void market_tick_stream::set_token(std::string token) {
     token_ = std::move(token);
 }
 
+std::vector<transport::watchable_feed>
+feeds_to_watch(const std::vector<transport::watchable_feed>& offered) {
+    std::vector<transport::watchable_feed> chosen;
+    for (const auto& feed : offered) {
+        const auto held = std::find_if(chosen.begin(), chosen.end(),
+            [&](const auto& c) { return c.provider_code == feed.provider_code; });
+        if (held == chosen.end())
+            chosen.push_back(feed);
+        else if (feed.precedence < held->precedence)
+            *held = feed;
+    }
+    return chosen;
+}
+
 bool market_tick_stream::subscribe(tick_handler handler) {
     if (!connected()) {
         last_error_ = "the tick stream is not connected";
         return false;
     }
 
+    const auto now = std::chrono::steady_clock::now();
+    if (now < feed_retry_at_)
+        return false;
+
     const auto feeds = link_.list_watchable_feeds();
     if (!feeds) {
-        last_error_ = feeds.error().message;
+        last_error_ = transport::describe(feeds.error());
+        feed_backoff_ = std::min(std::max(feed_backoff_ * 2,
+                                     std::chrono::seconds{2}),
+            std::chrono::seconds{300});
+        feed_retry_at_ = now + feed_backoff_;
         ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Could not ask which feeds party '" << party_id_
-            << "' may watch: " << last_error_;
+            << "' may watch: " << last_error_ << "; asking again in "
+            << feed_backoff_.count() << " s";
         return false;
     }
+    feed_backoff_ = std::chrono::seconds{0};
+    const auto chosen = feeds_to_watch(*feeds);
 
     try {
         /*
@@ -184,8 +210,8 @@ bool market_tick_stream::subscribe(tick_handler handler) {
         auto warned = std::make_shared<std::atomic<bool>>(false);
         auto shared_handler = std::make_shared<tick_handler>(std::move(handler));
         std::vector<ores::nats::service::subscription> subscriptions;
-        subscriptions.reserve(feeds->size());
-        for (const auto& feed : *feeds) {
+        subscriptions.reserve(chosen.size());
+        for (const auto& feed : chosen) {
             auto subject = feed_watch_subject(feed);
             subscriptions.push_back(link_.subscribe(subject,
                 [shared_handler, warned, subject,

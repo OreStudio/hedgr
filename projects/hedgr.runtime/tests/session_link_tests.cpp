@@ -384,3 +384,37 @@ TEST_CASE("the tick stream connects and resumes through the link", "[link][tick]
     CHECK_FALSE(stream.connected());
     CHECK(link.disconnects == 1);
 }
+
+TEST_CASE("the tick stream watches one feed per provider, the first ranked",
+    "[link][tick]") {
+    const auto chosen = hedgr::session::market::feeds_to_watch({
+        {.provider_code = "orestudio", .feed_id = "backup", .precedence = 20},
+        {.provider_code = "bloomberg", .feed_id = "bbg", .precedence = 1000},
+        {.provider_code = "orestudio", .feed_id = "primary", .precedence = 10}});
+    REQUIRE(chosen.size() == 2);
+    CHECK(chosen[0].feed_id == "primary");
+    CHECK(chosen[1].feed_id == "bbg");
+}
+
+TEST_CASE("a refused feed read is not asked again until its backoff ends",
+    "[link][tick]") {
+    fake_link link;
+    link.watchable_feeds_error = session::session_error{
+        .code = session::session_errc::read_refused,
+        .message = "the deployment refused the read",
+        .detail = "no party"};
+    const ores::nats::wire_codec codec{ores::nats::wire_format::msgpack};
+    hedgr::session::market::market_tick_stream stream(link, "token",
+        "principal", "tenant", "party", codec);
+    REQUIRE(stream.connect());
+
+    CHECK_FALSE(stream.subscribe([](const auto&) {}));
+    CHECK(stream.last_error() == "the deployment refused the read: no party");
+    CHECK(link.feed_reads == 1);
+
+    /* The actor retries every second; inside the backoff that costs nothing. */
+    for (int i = 0; i < 5; ++i)
+        CHECK_FALSE(stream.subscribe([](const auto&) {}));
+    CHECK(link.feed_reads == 1);
+    CHECK_FALSE(stream.subscribed());
+}

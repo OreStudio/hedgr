@@ -182,8 +182,23 @@ set(ORES_DEVEL_PREFIX "$ENV{HOME}/.local/share/OreStudio/devel/ores_dev_prime_or
     CACHE PATH "Prefix of the installed OreStudio development package")
 list(APPEND CMAKE_PREFIX_PATH ${ORES_DEVEL_PREFIX})
 
-find_package(OreStudio CONFIG REQUIRED)
-message(STATUS "Found OreStudio ${OreStudio_VERSION} at ${ORES_DEVEL_PREFIX}")
+# find_package caches where it found the package in OreStudio_DIR and reuses
+# it on every later configure. A build re-pointed at another prefix would then
+# compile against the old package while bundling the new one's libraries, so
+# a cached location outside the prefix is dropped, and the search looks in the
+# prefix alone.
+if(OreStudio_DIR)
+    string(FIND "${OreStudio_DIR}" "${ORES_DEVEL_PREFIX}/" at)
+    if(NOT at EQUAL 0)
+        message(STATUS "OreStudio was found at ${OreStudio_DIR}, outside "
+            "${ORES_DEVEL_PREFIX}; looking again")
+        unset(OreStudio_DIR CACHE)
+    endif()
+endif()
+
+find_package(OreStudio CONFIG REQUIRED
+    PATHS ${ORES_DEVEL_PREFIX} NO_DEFAULT_PATH)
+message(STATUS "Found OreStudio ${OreStudio_VERSION} at ${OreStudio_DIR}")
 
 #
 # Build type

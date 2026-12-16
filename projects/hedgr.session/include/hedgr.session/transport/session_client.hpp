@@ -414,6 +414,9 @@ struct watchable_feed final {
 
     /** @brief The feed's id, as its tick subject spells it. */
     std::string feed_id;
+
+    /** @brief The deployment's rank among a provider's feeds; lowest first. */
+    int precedence = 1000;
 };
 
 class HEDGR_SESSION_EXPORT session_client final {
