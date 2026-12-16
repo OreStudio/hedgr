@@ -152,10 +152,6 @@ public:
     /** @brief The deployment's tenant counts and roster. */
     [[nodiscard]] virtual result<deployment_read> deployment() const = 0;
 
-    /** @brief At least @p count of a series' newest ticks. */
-    [[nodiscard]] virtual result<market_series_read> market_series_tail(
-        std::string_view series_id, std::size_t count) const = 0;
-
     /** @brief The series this login may plot. */
     [[nodiscard]] virtual result<std::vector<market_series_summary>>
     market_series() const = 0;
@@ -237,15 +233,6 @@ public:
     /** @brief One blueprint's newest surface published at or before an instant. */
     [[nodiscard]] virtual result<surface_grid> published_fx_vol_surface(
         std::string_view blueprint_id, std::int64_t as_of_ns) const = 0;
-
-    /**
-     * @brief A composite object as instants by nodes: the deployment's own
-     * statement of the object's shape.
-     */
-    [[nodiscard]] virtual result<series_evolution> market_series_evolution(
-        std::string_view series_id,
-        const hedgr::model::domain::market_series_identity& identity,
-        std::int64_t from_ns, std::int64_t to_ns) const = 0;
 };
 
 /** @brief Forwards each call to a client it does not own. */
@@ -350,11 +337,6 @@ public:
         return client_.deployment();
     }
 
-    [[nodiscard]] result<market_series_read> market_series_tail(
-        std::string_view series_id, std::size_t count) const override {
-        return client_.market_series_tail(series_id, count);
-    }
-
     [[nodiscard]] result<std::vector<market_series_summary>> market_series()
         const override {
         return client_.market_series();
@@ -429,14 +411,6 @@ public:
         std::string_view blueprint_id,
         std::int64_t as_of_ns) const override {
         return client_.published_fx_vol_surface(blueprint_id, as_of_ns);
-    }
-
-    [[nodiscard]] result<series_evolution> market_series_evolution(
-        std::string_view series_id,
-        const hedgr::model::domain::market_series_identity& identity,
-        std::int64_t from_ns, std::int64_t to_ns) const override {
-        return client_.market_series_evolution(series_id, identity, from_ns,
-            to_ns);
     }
 
 private:

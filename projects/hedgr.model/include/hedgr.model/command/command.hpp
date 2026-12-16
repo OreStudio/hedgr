@@ -240,12 +240,6 @@ struct command final {
     /** @brief The curve's name, for load_term_structure. */
     std::string curve_label;
 
-    /** @brief Member series keys, for load_term_structure. */
-    std::vector<std::string> member_ids;
-
-    /** @brief Member tenors, index for index with member_ids. */
-    std::vector<std::string> member_tenors;
-
     /** @brief The blueprint a volatility surface is published under. */
     std::string blueprint_id;
 

@@ -234,19 +234,14 @@ void window_service::hold_series(model_state::window_handle window,
 
     /*
      * Which series a window puts its weight behind. A chart and a card hold the
-     * one they plot. A term structure holds every rung, because a rung is a
-     * series and holding it is what makes the feed watch it: the ladder under
-     * the curve ticks only while each rung is watched, and a rung nobody holds
-     * is a rung nobody subscribes to. A published curve has no rungs and holds
-     * nothing, which is right - there is no series behind it to tick.
+     * one they plot. A term structure is a curve the deployment publishes and
+     * holds nothing, which is right - there is no series behind it to tick.
      */
     std::vector<std::string_view> ids;
     if (const auto* chart = std::get_if<domain::chart_state>(&shape))
         ids.push_back(chart->series_id);
     else if (const auto* card = std::get_if<domain::mini_plot_state>(&shape))
         ids.push_back(card->series_id);
-    else if (const auto* terms = std::get_if<domain::term_structure_state>(&shape))
-        ids.assign(terms->member_ids.begin(), terms->member_ids.end());
 
     std::vector<model_state::series_handle> wanted;
     wanted.reserve(ids.size());
@@ -390,30 +385,6 @@ open_outcome window_service::open(const command::command& cmd) {
             windows_.request_focus(key);
 
             /*
-             * A curve's membership is the catalogue's answer and it can change
-             * between openings: the window is keyed by the row that was
-             * clicked, not by the rungs that row belongs to. Reopening a curve
-             * therefore restates its members, or the window keeps drawing the
-             * ladder it was first given - one rung, forever, however the
-             * grouping improves.
-             */
-            if (traits.refresh_read == read_kind::term_structure
-                && !cmd.member_ids.empty()) {
-                if (auto* terms = std::get_if<domain::term_structure_state>(
-                        &windows_.state(*existing))) {
-                    if (terms->member_ids != cmd.member_ids
-                        || terms->member_tenors != cmd.member_tenors) {
-                        terms->member_ids = cmd.member_ids;
-                        terms->member_tenors = cmd.member_tenors;
-                        terms->label = cmd.series_label;
-                        ORES_LOG_SEV(lg(), ores::logging::info)
-                            << "Curve window '" << key << "' reopened with "
-                            << cmd.member_ids.size() << " rungs";
-                    }
-                }
-            }
-
-            /*
              * A window restored from the store is open and unbound: the
              * session it was saved against does not exist at start. A sign-in
              * that asks for that window again is the moment the binding can be
@@ -462,11 +433,6 @@ open_outcome window_service::open(const command::command& cmd) {
                        cmd.account_id)) {
             crm.party_id = std::string{sessions_.party_id(*session)};
         }
-    }
-    if (cmd.new_window_kind == domain::window_kind::term_structure) {
-        auto& terms = std::get<domain::term_structure_state>(spec.state);
-        terms.member_ids = cmd.member_ids;
-        terms.member_tenors = cmd.member_tenors;
     }
     if (cmd.new_window_kind == domain::window_kind::vol_surface) {
         auto& surface = std::get<domain::vol_surface_state>(spec.state);

@@ -106,92 +106,21 @@ TEST_CASE("a refused CRM names read becomes the event's message", "[link]") {
     CHECK(fact.message == "names refused");
 }
 
-TEST_CASE("a curve is built from each member's tail", "[link][term]") {
+TEST_CASE("a refused published curve becomes the event's message",
+    "[link][term]") {
+    /*
+     * The refusal is the answer: nothing is assembled from the curve's tenors
+     * in its place, so the window shows why the deployment said no.
+     */
     fake_link link;
-    link.tails["s-1"] = {
-        session::market_point{.at_ns = 100, .value = 1.0},
-        session::market_point{.at_ns = 200, .value = 1.1}};
-    link.tails["s-2"] = {
-        session::market_point{.at_ns = 100, .value = 2.0},
-        session::market_point{.at_ns = 200, .value = 2.1}};
-
-    model::event::event fact;
-    worker::run_curve_read(link,
-        worker::curve_request{.key = "c",
-            .label = "IR GBP",
-            .member_ids = {"s-1", "s-2"},
-            .member_tenors = {"1Y", "2Y"}},
-        fact);
-    CHECK(fact.curve_label == "IR GBP");
-    CHECK(fact.curve_pillars == std::vector<std::string>{"1Y", "2Y"});
-    CHECK(fact.curve_as_of_ns == std::vector<std::int64_t>{100, 200});
-    CHECK(fact.curve_values == std::vector<double>{1.0, 2.0, 1.1, 2.1});
-    CHECK(fact.message.empty());
-    CHECK(link.tail_calls == 2);
-}
-
-TEST_CASE("a failed pillar becomes the event's message", "[link][term]") {
-    fake_link link;
-    link.tail_error = session::session_error{
+    link.curve_sets_error = session::session_error{
         .code = session::session_errc::timeout, .message = "no answer"};
 
     model::event::event fact;
     worker::run_curve_read(link,
-        worker::curve_request{.key = "c",
-            .label = "IR GBP",
-            .member_ids = {"s-1"},
-            .member_tenors = {"1Y"}},
-        fact);
+        worker::curve_request{.key = "c", .label = "IR GBP"}, fact);
     CHECK(fact.curve_pillars.empty());
     CHECK(fact.message == "no answer");
-}
-
-TEST_CASE("a curve takes the shape the deployment states for it",
-    "[link][term]") {
-    /*
-     * An interest-rate series carries the ladder as one object with an axis per
-     * term. The evolution read says so outright - its axes, every node on them,
-     * and one value per node per instant - so nothing has to be inferred from a
-     * tick reply, whose coordinates name no term.
-     */
-    fake_link link;
-    link.evolution.fields = {"term"};
-    link.evolution.nodes = {{"1Y"}, {"10Y"}};
-    link.evolution.instants = {
-        {.as_of_ns = 100, .values = {0.01, 0.03}},
-        {.as_of_ns = 200, .values = {0.011, 0.031}}};
-
-    model::event::event fact;
-    worker::curve_request request{.key = "c", .label = "IR GBP"};
-    request.member_ids = {"s-curve"};
-    request.member_tenors = {""};
-    request.member_identity = model::domain::market_series_identity{
-        .asset = "ir", .scope = "GBP", .instrument_type = "ir_swap"};
-    worker::run_curve_read(link, request, fact);
-    CHECK(fact.curve_label == "IR GBP");
-    CHECK(fact.curve_pillars == std::vector<std::string>{"1Y", "10Y"});
-    CHECK(fact.curve_as_of_ns == std::vector<std::int64_t>{100, 200});
-    CHECK(fact.curve_values == std::vector<double>{0.01, 0.03, 0.011, 0.031});
-    CHECK(fact.message.empty());
-    CHECK(link.tail_calls == 0);
-}
-
-TEST_CASE("a shape with no term axis is reported, not drawn",
-    "[link][term]") {
-    fake_link link;
-    link.evolution.fields = {"strike"};
-    link.evolution.nodes = {{"ATM"}};
-    link.evolution.instants = {{.as_of_ns = 100, .values = {0.2}}};
-
-    model::event::event fact;
-    worker::curve_request request{.key = "c"};
-    request.member_ids = {"s-curve"};
-    request.member_tenors = {""};
-    request.member_identity = model::domain::market_series_identity{
-        .asset = "fx", .instrument_type = "fx_option"};
-    worker::run_curve_read(link, request, fact);
-    CHECK(fact.curve_pillars.empty());
-    CHECK(fact.message.find("no term axis") != std::string::npos);
 }
 
 TEST_CASE("a published curve is read in one call, not one per tenor",
@@ -209,14 +138,11 @@ TEST_CASE("a published curve is read in one call, not one per tenor",
 
     model::event::event fact;
     worker::run_curve_read(link,
-        worker::curve_request{.key = "s-curve", .label = "EUR-ESTR",
-            .published = true},
-        fact);
+        worker::curve_request{.key = "s-curve", .label = "EUR-ESTR"}, fact);
     CHECK(fact.curve_pillars == std::vector<std::string>{"2Y", "1Y"});
     CHECK(fact.curve_as_of_ns == std::vector<std::int64_t>{100});
     CHECK(fact.curve_values == std::vector<double>{0.02, 0.01});
     CHECK(fact.message.empty());
-    CHECK(link.tail_calls == 0);
 }
 
 TEST_CASE("a published curve the deployment states empty is a failure",
@@ -227,7 +153,7 @@ TEST_CASE("a published curve the deployment states empty is a failure",
 
     model::event::event fact;
     worker::run_curve_read(link,
-        worker::curve_request{.key = "s-curve", .published = true}, fact);
+        worker::curve_request{.key = "s-curve"}, fact);
     CHECK(fact.curve_pillars.empty());
     CHECK_FALSE(fact.message.empty());
 }

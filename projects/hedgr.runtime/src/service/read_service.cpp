@@ -411,22 +411,9 @@ void read_service::start_term_structure_read(
         return;
     const auto spec = windows_.spec(handle, sessions_);
     const auto* st = std::get_if<domain::term_structure_state>(&spec.state);
-    /*
-     * A window with no tenor members is a curve the deployment publishes: the
-     * whole ladder arrives from one call rather than a series per tenor. A
-     * window with members is assembled from their ticks, and its members must
-     * pair with their tenors.
-     */
-    const bool published = st != nullptr && st->member_ids.empty();
-    const bool members_pair = published
-        || (st != nullptr && st->member_ids.size() == st->member_tenors.size());
-    if (st == nullptr || st->curve_key.empty() || !members_pair) {
+    if (st == nullptr || st->curve_key.empty()) {
         ORES_LOG_SEV(lg(), ores::logging::warn)
-            << "Term structure window "
-            << (st == nullptr ? "holds no curve" : st->curve_key)
-            << " not read: " << (st == nullptr ? 0 : st->member_ids.size())
-            << " members for "
-            << (st == nullptr ? 0 : st->member_tenors.size()) << " tenors";
+            << "Term structure window not read: it names no curve";
         return;
     }
     if (!spec.session)
@@ -436,26 +423,8 @@ void read_service::start_term_structure_read(
     if (!read)
         return;
 
-    worker::curve_request request{.key = st->curve_key,
-        .label = st->label,
-        .published = published,
-        .member_ids = st->member_ids,
-        .member_tenors = st->member_tenors};
-    /*
-     * A member with no tenor of its own carries the whole ladder, and the
-     * deployment states that shape rather than leaving it to be inferred: the
-     * evolution read declares the object's axes and every node on them. The
-     * catalogue is where the series' typed identity is stated, so the request
-     * takes it from there rather than from a command that never had it.
-     */
-    if (!published && st->member_tenors.front().empty()) {
-        const auto* catalogue = market_.catalogue(read->instance_id,
-            read->account_id);
-        const auto* row = catalogue != nullptr
-            ? catalogue->row_of(st->member_ids.front()) : nullptr;
-        if (row != nullptr)
-            request.member_identity = row->identity;
-    }
+    const worker::curve_request request{.key = st->curve_key,
+        .label = st->label};
     if (!submit_read(*read, request))
         return;
     curves_.begin(curves_.intern(read->instance_id, read->account_id,
@@ -464,19 +433,12 @@ void read_service::start_term_structure_read(
 
 void read_service::load_term_structure(
     const model::command::command& cmd) {
-    const bool published = cmd.member_ids.empty();
     ORES_LOG_SEV(lg(), ores::logging::info)
         << "Term structure '" << cmd.curve_key << "' from '" << cmd.series_id
-        << "': " << (published ? std::string{"published curve"}
-                               : std::format("{} members, {} tenors",
-                                     cmd.member_ids.size(),
-                                     cmd.member_tenors.size()));
-    if (cmd.curve_key.empty()
-        || (!published
-            && cmd.member_ids.size() != cmd.member_tenors.size())) {
+        << "': published curve";
+    if (cmd.curve_key.empty()) {
         ORES_LOG_SEV(lg(), ores::logging::warn)
-            << "Term structure '" << cmd.curve_key
-            << "' not read: the members and their tenors do not pair up";
+            << "Term structure not read: the command names no curve";
         return;
     }
     auto read = session_read_for(cmd.instance_id, cmd.account_id,
@@ -484,23 +446,8 @@ void read_service::load_term_structure(
     if (!read)
         return;
 
-    worker::curve_request request{.key = cmd.curve_key,
-        .label = cmd.curve_label,
-        .published = published,
-        .member_ids = cmd.member_ids,
-        .member_tenors = cmd.member_tenors};
-    /*
-     * As in start_term_structure_read: a composite member is read as the shape
-     * the deployment states, which needs the series' typed identity.
-     */
-    if (!published && cmd.member_tenors.front().empty()) {
-        const auto* catalogue = market_.catalogue(cmd.instance_id,
-            cmd.account_id);
-        const auto* row = catalogue != nullptr
-            ? catalogue->row_of(cmd.member_ids.front()) : nullptr;
-        if (row != nullptr)
-            request.member_identity = row->identity;
-    }
+    const worker::curve_request request{.key = cmd.curve_key,
+        .label = cmd.curve_label};
     if (!submit_read(*read, request))
         return;
     curves_.begin(curves_.intern(cmd.instance_id, cmd.account_id,

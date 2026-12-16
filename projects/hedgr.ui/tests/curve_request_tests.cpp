@@ -33,11 +33,10 @@ namespace render = hedgr::ui::render;
 
 /*
  * What the browser asks for when a person opens a curve the deployment
- * publishes. The window names the curve's series and no tenor members, which
- * is what makes the read a published curve rather than a ladder assembled from
- * a tail per tenor.
+ * publishes. The window names the curve by the key it is published under,
+ * which is all the read needs.
  */
-TEST_CASE("opening a published curve names its series and no members",
+TEST_CASE("opening a published curve names its series",
     "[curve][open]") {
     hedgr::testing::desk desk;
     auto input = desk.input();
@@ -58,6 +57,4 @@ TEST_CASE("opening a published curve names its series and no members",
     CHECK(request.series_label == "EUR-ESTR");
     CHECK(request.curve_key == "s-curve");
     CHECK(request.curve_label == "EUR-ESTR");
-    CHECK(request.member_ids.empty());
-    CHECK(request.member_tenors.empty());
 }

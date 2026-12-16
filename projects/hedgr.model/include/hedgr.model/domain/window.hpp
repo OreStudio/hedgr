@@ -28,7 +28,6 @@
 #include <expected>
 #include <optional>
 #include <string>
-#include <vector>
 #include <string_view>
 #include <variant>
 
@@ -153,15 +152,8 @@ struct term_structure_state final {
     /** @brief The curve's name, shown in the title. */
     std::string label;
 
-    /** @brief The curve identity: the series URI without its tenor. */
+    /** @brief The key the deployment publishes the curve under. */
     std::string curve_key;
-
-    /** @brief Member series keys, in tenor order. */
-    std::vector<std::string> member_ids;
-
-    /** @brief Member tenors, index for index with member_ids. Empty for a
-     *  composite curve, whose terms are read from its observations. */
-    std::vector<std::string> member_tenors;
 };
 
 /** @brief State of a cross-rates matrix window. */
