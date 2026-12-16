@@ -607,6 +607,9 @@ void session_actor::run() {
             ? options_.ping_interval
             : std::chrono::milliseconds{10'000};
         auto next_ping = std::chrono::steady_clock::now();
+
+        /* Whether the producer map is owed a read after a route change. */
+        bool producers_owed = false;
         bool lost = false;
         std::size_t failures = 0;
 
@@ -850,8 +853,25 @@ void session_actor::run() {
                 << "The routes of party '" << facts_.party_id
                 << "' changed; asking again which feeds it may watch";
             static_cast<void>(stream->subscribe(on_tick));
-            if (const auto feeds = link.list_feeds(); feeds)
+            producers_owed = true;
+        }
+
+        /*
+         * A tick is kept only when a feed names its producer, so a provider
+         * granted with the new routes is dropped until this read lands. It is
+         * owed until it does, tried again on each later pass.
+         */
+        if (producers_owed) {
+            if (const auto feeds = link.list_feeds(); feeds) {
                 sink_->set_feeds(*feeds);
+                producers_owed = false;
+            } else {
+                ORES_LOG_SEV(lg(), ores::logging::warn)
+                    << "The market feeds could not be read again after a "
+                       "route change, so ticks from a newly routed producer "
+                       "are dropped until they are: "
+                    << transport::describe(feeds.error());
+            }
         }
     }
     }

@@ -253,6 +253,12 @@ private:
 
     /** @brief What wakes the stream's owner when the feeds go stale. */
     std::function<void()> feeds_changed_hook_;
+
+    /** @brief Whether the route and subscription announcements are heard. */
+    bool hearing_changes_ = false;
+
+    /** @brief Holds the next feed read off, doubling up to five minutes. */
+    void back_off(std::chrono::steady_clock::time_point now);
 };
 
 }

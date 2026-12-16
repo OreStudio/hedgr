@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <iterator>
 #include <cstdlib>
 #include <memory>
 #include <utility>
@@ -157,6 +158,7 @@ void market_tick_stream::disconnect() {
     subscriptions_.clear();
     watched_.clear();
     subscribed_ = false;
+    hearing_changes_ = false;
     feeds_stale_->store(false);
     link_.disconnect();
 }
@@ -213,10 +215,7 @@ bool market_tick_stream::subscribe(tick_handler handler) {
     const auto feeds = link_.list_watchable_feeds();
     if (!feeds) {
         last_error_ = transport::describe(feeds.error());
-        feed_backoff_ = std::min(std::max(feed_backoff_ * 2,
-                                     std::chrono::seconds{2}),
-            std::chrono::seconds{300});
-        feed_retry_at_ = now + feed_backoff_;
+        back_off(now);
         ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Could not ask which feeds party '" << party_id_
             << "' may watch: " << last_error_ << "; asking again in "
@@ -229,7 +228,6 @@ bool market_tick_stream::subscribe(tick_handler handler) {
             feeds_stale_->store(true);
         return false;
     }
-    feed_backoff_ = std::chrono::seconds{0};
     auto chosen = feeds_to_watch(*feeds);
 
     const auto same_feed = [](const transport::watchable_feed& left,
@@ -237,9 +235,11 @@ bool market_tick_stream::subscribe(tick_handler handler) {
         return left.provider_code == right.provider_code
             && left.feed_id == right.feed_id;
     };
-    if (subscribed_ && std::ranges::equal(chosen, watched_, same_feed)) {
+    if (subscribed_ && hearing_changes_
+        && std::ranges::equal(chosen, watched_, same_feed)) {
         ORES_LOG_SEV(lg(), ores::logging::debug)
             << "The feeds party '" << party_id_ << "' may watch are unchanged";
+        feed_backoff_ = std::chrono::seconds{0};
         return true;
     }
 
@@ -286,19 +286,42 @@ bool market_tick_stream::subscribe(tick_handler handler) {
             if (hook)
                 hook();
         };
-        namespace md = ores::marketdata::messaging;
-        for (const auto subject : {md::route_event_subjects::created,
-                 md::route_event_subjects::updated,
-                 md::route_event_subjects::deleted,
-                 md::subscription_event_subjects::created,
-                 md::subscription_event_subjects::updated,
-                 md::subscription_event_subjects::deleted})
-            subscriptions.push_back(link_.subscribe(subject, on_change));
+        /*
+         * The ticks do not depend on hearing the announcements: a stream that
+         * cannot listen for them still watches its feeds, says so, and falls
+         * due again after a backoff so the next pass tries the announcements
+         * once more.
+         */
+        hearing_changes_ = false;
+        try {
+            namespace md = ores::marketdata::messaging;
+            std::vector<transport::subscription_handle> announcements;
+            for (const auto subject : {md::route_event_subjects::created,
+                     md::route_event_subjects::updated,
+                     md::route_event_subjects::deleted,
+                     md::subscription_event_subjects::created,
+                     md::subscription_event_subjects::updated,
+                     md::subscription_event_subjects::deleted})
+                announcements.push_back(link_.subscribe(subject, on_change));
+            std::ranges::move(announcements, std::back_inserter(subscriptions));
+            hearing_changes_ = true;
+        } catch (const std::exception& e) {
+            ORES_LOG_SEV(lg(), ores::logging::warn)
+                << "The tick stream cannot listen for route changes, so a feed "
+                   "granted or withdrawn now is not seen until it asks again: "
+                << e.what();
+        }
 
         const auto watching = chosen.size();
         subscriptions_ = std::move(subscriptions);
         watched_ = std::move(chosen);
         subscribed_ = true;
+        if (hearing_changes_) {
+            feed_backoff_ = std::chrono::seconds{0};
+        } else {
+            back_off(now);
+            feeds_stale_->store(true);
+        }
         ORES_LOG_SEV(lg(), ores::logging::info)
             << "Tick stream watches " << watching << " feeds for party '"
             << party_id_ << "' of tenant '" << tenant_id_ << "'";
@@ -307,8 +330,24 @@ bool market_tick_stream::subscribe(tick_handler handler) {
         last_error_ = e.what();
         ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Tick subscription failed: " << last_error_;
+        /*
+         * A stream already watching keeps its old subscriptions, and the
+         * change that brought it here stays owed: it falls due again after
+         * the backoff instead of waiting for another announcement.
+         */
+        if (subscribed_) {
+            back_off(now);
+            feeds_stale_->store(true);
+        }
         return false;
     }
+}
+
+void market_tick_stream::back_off(std::chrono::steady_clock::time_point now) {
+    feed_backoff_ = std::min(std::max(feed_backoff_ * 2,
+                                 std::chrono::seconds{2}),
+        std::chrono::seconds{300});
+    feed_retry_at_ = now + feed_backoff_;
 }
 
 }

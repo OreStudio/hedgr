@@ -56,7 +56,9 @@ struct fake_session_link final : session::transport::session_link {
     std::optional<session::transport::session_error> watchable_feeds_error;
     mutable std::atomic<int> feed_reads{0};
     mutable std::atomic<int> list_feeds_calls{0};
-    std::optional<std::string> subscribe_error;
+    /** @brief Subjects starting with this are refused; empty refuses none. */
+    std::string refused_subjects;
+    std::optional<session::transport::session_error> feeds_error;
     mutable std::vector<std::pair<std::string, ores::nats::message_handler>>
         subscribed;
     std::vector<hedgr::model::domain::market_instrument> instruments;
@@ -174,8 +176,8 @@ struct fake_session_link final : session::transport::session_link {
     [[nodiscard]] session::transport::subscription_handle subscribe(
         std::string_view subject,
         ores::nats::message_handler handler) const override {
-        if (subscribe_error)
-            throw std::runtime_error(*subscribe_error);
+        if (!refused_subjects.empty() && subject.starts_with(refused_subjects))
+            throw std::runtime_error("the broker refused the subject");
         subscribed.emplace_back(std::string{subject}, std::move(handler));
         return std::make_shared<int>(0);
     }
@@ -334,6 +336,8 @@ struct fake_session_link final : session::transport::session_link {
         std::vector<hedgr::model::domain::market_feed_row>>
     list_feeds() const override {
         ++list_feeds_calls;
+        if (feeds_error)
+            return std::unexpected(*feeds_error);
         return feeds;
     }
 

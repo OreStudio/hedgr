@@ -31,6 +31,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -487,6 +488,54 @@ TEST_CASE("a failed re-read keeps the feeds watched and falls due again",
     REQUIRE(due_at.has_value());
     CHECK_FALSE(stream.feeds_due(*due_at - std::chrono::milliseconds{1}));
     CHECK(stream.feeds_due(*due_at));
+}
+
+TEST_CASE("ticks are watched even when route changes cannot be heard",
+    "[link][tick]") {
+    fake_link link;
+    link.watchable_feeds = {{.provider_code = "bloomberg", .feed_id = "bbg"}};
+    link.refused_subjects = "marketdata.v1.events.";
+    const ores::nats::wire_codec codec{ores::nats::wire_format::msgpack};
+    hedgr::session::market::market_tick_stream stream(link, "token",
+        "principal", "tenant", "party", codec);
+    REQUIRE(stream.connect());
+
+    REQUIRE(stream.subscribe([](const auto&) {}));
+    CHECK(stream.subscribed());
+    CHECK(watches(link, "bbg"));
+
+    /* Owed a retry of the announcements, after a backoff rather than at once. */
+    const auto due_at = stream.feeds_due_at();
+    REQUIRE(due_at.has_value());
+    CHECK_FALSE(stream.feeds_due(*due_at - std::chrono::milliseconds{1}));
+
+    /* Once the subjects are accepted, the retry listens even though the feeds
+       are unchanged. */
+    link.refused_subjects.clear();
+    const auto before = link.subscribed.size();
+    std::this_thread::sleep_until(*due_at);
+    REQUIRE(stream.subscribe([](const auto&) {}));
+    CHECK(link.subscribed.size() == before + 1 + 6);
+    CHECK_FALSE(stream.feeds_due_at().has_value());
+}
+
+TEST_CASE("a rebuild that fails keeps the old feeds and stays owed",
+    "[link][tick]") {
+    fake_link link;
+    link.watchable_feeds = {{.provider_code = "bloomberg", .feed_id = "bbg"}};
+    const ores::nats::wire_codec codec{ores::nats::wire_format::msgpack};
+    hedgr::session::market::market_tick_stream stream(link, "token",
+        "principal", "tenant", "party", codec);
+    REQUIRE(stream.connect());
+    REQUIRE(stream.subscribe([](const auto&) {}));
+
+    link.watchable_feeds.push_back({.provider_code = "ice", .feed_id = "ice-1"});
+    link.refused_subjects = "marketdata.v1.ops.market_tick";
+    link.deliver("marketdata.v1.events.routes.updated", route_change("tenant"));
+    CHECK_FALSE(stream.subscribe([](const auto&) {}));
+    CHECK(stream.subscribed());
+    REQUIRE(stream.feeds_due_at().has_value());
+    CHECK(stream.feeds_due(*stream.feeds_due_at()));
 }
 
 TEST_CASE("a refused feed read is not asked again until its backoff ends",
