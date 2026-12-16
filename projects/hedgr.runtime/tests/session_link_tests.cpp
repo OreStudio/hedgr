@@ -396,6 +396,99 @@ TEST_CASE("the tick stream watches one feed per provider, the first ranked",
     CHECK(chosen[1].feed_id == "bbg");
 }
 
+namespace {
+
+ores::nats::message route_change(std::string tenant) {
+    ores::nats::message msg;
+    msg.subject = "marketdata.v1.events.routes.updated";
+    msg.headers["X-Tenant-Id"] = std::move(tenant);
+    return msg;
+}
+
+bool watches(const fake_link& link, std::string_view feed_id) {
+    return std::ranges::any_of(link.subscribed, [&](const auto& held) {
+        return held.first.find(std::format(".{}.", feed_id))
+            != std::string::npos;
+    });
+}
+
+}
+
+TEST_CASE("only the tenant's own route change makes the feeds due",
+    "[link][tick]") {
+    fake_link link;
+    link.watchable_feeds = {{.provider_code = "bloomberg", .feed_id = "bbg"}};
+    const ores::nats::wire_codec codec{ores::nats::wire_format::msgpack};
+    hedgr::session::market::market_tick_stream stream(link, "token",
+        "principal", "tenant", "party", codec);
+    int wakes = 0;
+    stream.on_feeds_changed([&wakes]() { ++wakes; });
+    REQUIRE(stream.connect());
+    REQUIRE(stream.subscribe([](const auto&) {}));
+    const auto now = std::chrono::steady_clock::now();
+    CHECK_FALSE(stream.feeds_due(now));
+    CHECK_FALSE(stream.feeds_due_at().has_value());
+
+    link.deliver("marketdata.v1.events.routes.updated", route_change("other"));
+    CHECK_FALSE(stream.feeds_due(now));
+    CHECK(wakes == 0);
+
+    link.deliver("marketdata.v1.events.subscriptions.created",
+        route_change("tenant"));
+    CHECK(stream.feeds_due(now));
+    CHECK(wakes == 1);
+}
+
+TEST_CASE("feeds asked for again are rebuilt only when they changed",
+    "[link][tick]") {
+    fake_link link;
+    link.watchable_feeds = {{.provider_code = "bloomberg", .feed_id = "bbg"}};
+    const ores::nats::wire_codec codec{ores::nats::wire_format::msgpack};
+    hedgr::session::market::market_tick_stream stream(link, "token",
+        "principal", "tenant", "party", codec);
+    REQUIRE(stream.connect());
+    REQUIRE(stream.subscribe([](const auto&) {}));
+    const auto first = link.subscribed.size();
+    CHECK(watches(link, "bbg"));
+
+    /* Unchanged: the answer keeps what is watched and subscribes nothing. */
+    link.deliver("marketdata.v1.events.routes.updated", route_change("tenant"));
+    REQUIRE(stream.subscribe([](const auto&) {}));
+    CHECK(link.subscribed.size() == first);
+    CHECK(link.feed_reads == 2);
+    CHECK_FALSE(stream.feeds_due(std::chrono::steady_clock::now()));
+
+    /* A feed granted since: the stream watches it. */
+    link.watchable_feeds.push_back({.provider_code = "ice", .feed_id = "ice-1"});
+    link.deliver("marketdata.v1.events.routes.updated", route_change("tenant"));
+    REQUIRE(stream.subscribe([](const auto&) {}));
+    CHECK(link.subscribed.size() > first);
+    CHECK(watches(link, "ice-1"));
+}
+
+TEST_CASE("a failed re-read keeps the feeds watched and falls due again",
+    "[link][tick]") {
+    fake_link link;
+    link.watchable_feeds = {{.provider_code = "bloomberg", .feed_id = "bbg"}};
+    const ores::nats::wire_codec codec{ores::nats::wire_format::msgpack};
+    hedgr::session::market::market_tick_stream stream(link, "token",
+        "principal", "tenant", "party", codec);
+    REQUIRE(stream.connect());
+    REQUIRE(stream.subscribe([](const auto&) {}));
+
+    link.watchable_feeds_error = session::session_error{
+        .code = session::session_errc::timeout, .message = "no answer"};
+    link.deliver("marketdata.v1.events.routes.updated", route_change("tenant"));
+    CHECK_FALSE(stream.subscribe([](const auto&) {}));
+    CHECK(stream.subscribed());
+
+    /* Due again once the backoff ends, and not before. */
+    const auto due_at = stream.feeds_due_at();
+    REQUIRE(due_at.has_value());
+    CHECK_FALSE(stream.feeds_due(*due_at - std::chrono::milliseconds{1}));
+    CHECK(stream.feeds_due(*due_at));
+}
+
 TEST_CASE("a refused feed read is not asked again until its backoff ends",
     "[link][tick]") {
     fake_link link;

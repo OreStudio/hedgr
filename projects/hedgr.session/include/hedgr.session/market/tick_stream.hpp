@@ -25,9 +25,11 @@
 #include "hedgr.session/transport/session_options.hpp"
 #include "ores.nats/domain/wire_codec.hpp"
 #include "ores.nats/service/subscription.hpp"
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -168,6 +170,12 @@ public:
      * one feed of a provider, which only the system tenant is given, the one
      * of lowest precedence is watched, so one series is not fed by two.
      *
+     * It also listens for the deployment's announcements of changes to the
+     * tenant's routes and provider subscriptions, which mark the feeds stale
+     * (see @c on_feeds_changed). Called again while subscribed, it asks again
+     * and rebuilds only when the feeds it would watch differ; a failed read
+     * then keeps what is watched.
+     *
      * A refused or unanswered feed read is not asked again at once: the next
      * attempts wait two seconds, then twice as long each time, up to five
      * minutes, and return false without a request until then. A caller that
@@ -177,6 +185,27 @@ public:
      * @return whether the subscription was made.
      */
     bool subscribe(tick_handler handler);
+
+    /**
+     * @brief Calls @p hook when the deployment announces a change to the
+     * tenant's routes or provider subscriptions.
+     *
+     * Called on the NATS dispatch thread, so the hook only wakes its owner:
+     * the owner then calls @c subscribe on its own thread once @c feeds_due
+     * says so, which asks again and rebuilds only when the feeds changed.
+     */
+    void on_feeds_changed(std::function<void()> hook);
+
+    /**
+     * @brief Whether the feeds should be asked for again now: a change was
+     * announced, or a re-read failed, and no backoff holds it off.
+     */
+    [[nodiscard]] bool feeds_due(
+        std::chrono::steady_clock::time_point now) const noexcept;
+
+    /** @brief When the feeds fall due again, or empty when they are current. */
+    [[nodiscard]] std::optional<std::chrono::steady_clock::time_point>
+    feeds_due_at() const noexcept;
 
     /** @brief Whether the party's ticks are subscribed. */
     [[nodiscard]] bool subscribed() const noexcept {
@@ -202,7 +231,7 @@ private:
     std::string tenant_id_;
     std::string party_id_;
     std::string last_error_;
-    std::vector<ores::nats::service::subscription> subscriptions_;
+    std::vector<transport::subscription_handle> subscriptions_;
     bool subscribed_ = false;
 
     /** @brief How long the last failed feed read holds off the next one. */
@@ -210,6 +239,20 @@ private:
 
     /** @brief When the feeds may be asked for again. */
     std::chrono::steady_clock::time_point feed_retry_at_{};
+
+    /** @brief The feeds the subscriptions watch, one a provider. */
+    std::vector<transport::watchable_feed> watched_;
+
+    /**
+     * @brief Set by a change announcement on the dispatch thread, cleared by
+     * the read that answers it. Shared with the handlers, which can outlive a
+     * member while a subscription drains.
+     */
+    std::shared_ptr<std::atomic<bool>> feeds_stale_ =
+        std::make_shared<std::atomic<bool>>(false);
+
+    /** @brief What wakes the stream's owner when the feeds go stale. */
+    std::function<void()> feeds_changed_hook_;
 };
 
 }

@@ -54,7 +54,11 @@ struct fake_session_link final : session::transport::session_link {
     std::vector<hedgr::model::domain::market_feed_row> feeds;
     std::vector<session::transport::watchable_feed> watchable_feeds;
     std::optional<session::transport::session_error> watchable_feeds_error;
-    mutable int feed_reads = 0;
+    mutable std::atomic<int> feed_reads{0};
+    mutable std::atomic<int> list_feeds_calls{0};
+    std::optional<std::string> subscribe_error;
+    mutable std::vector<std::pair<std::string, ores::nats::message_handler>>
+        subscribed;
     std::vector<hedgr::model::domain::market_instrument> instruments;
     hedgr::model::domain::rate_ladder ladder;
     hedgr::model::domain::fx_montage montage;
@@ -163,10 +167,24 @@ struct fake_session_link final : session::transport::session_link {
         return {};
     }
 
-    [[nodiscard]] ores::nats::service::subscription subscribe(
-        std::string_view,
-        ores::nats::message_handler) const override {
-        throw std::logic_error("the fake link cannot subscribe");
+    /*
+     * A subscription here is a handler kept by subject, so a test delivers a
+     * message by calling it. The handle releases nothing.
+     */
+    [[nodiscard]] session::transport::subscription_handle subscribe(
+        std::string_view subject,
+        ores::nats::message_handler handler) const override {
+        if (subscribe_error)
+            throw std::runtime_error(*subscribe_error);
+        subscribed.emplace_back(std::string{subject}, std::move(handler));
+        return std::make_shared<int>(0);
+    }
+
+    /** @brief Delivers @p msg to every subscription on @p subject. */
+    void deliver(std::string_view subject, ores::nats::message msg) const {
+        for (const auto& [held, handler] : subscribed)
+            if (held == subject)
+                handler(msg);
     }
 
     [[nodiscard]] session::transport::result<
@@ -315,6 +333,7 @@ struct fake_session_link final : session::transport::session_link {
     [[nodiscard]] session::transport::result<
         std::vector<hedgr::model::domain::market_feed_row>>
     list_feeds() const override {
+        ++list_feeds_calls;
         return feeds;
     }
 

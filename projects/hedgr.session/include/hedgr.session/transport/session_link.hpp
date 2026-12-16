@@ -31,6 +31,9 @@
 
 namespace hedgr::session::transport {
 
+/** @brief A live subscription, released when the last copy goes. */
+using subscription_handle = std::shared_ptr<void>;
+
 /**
  * @brief The calls a worker makes on one deployment connection.
  *
@@ -118,9 +121,12 @@ public:
     /**
      * @brief Subscribes to @p subject for as long as the returned handle lives.
      *
-     * Each call is its own subscription; one does not replace another.
+     * Each call is its own subscription; one does not replace another. The
+     * handle owns what it watches and releases it when the last copy goes,
+     * draining a handler that is running. It is opaque, rather than the NATS
+     * type, so that a link with no broker behind it can hand one out too.
      */
-    [[nodiscard]] virtual ores::nats::service::subscription subscribe(
+    [[nodiscard]] virtual subscription_handle subscribe(
         std::string_view subject,
         ores::nats::message_handler handler) const = 0;
 
@@ -296,10 +302,11 @@ public:
         return client_.account();
     }
 
-    [[nodiscard]] ores::nats::service::subscription subscribe(
+    [[nodiscard]] subscription_handle subscribe(
         std::string_view subject,
         ores::nats::message_handler handler) const override {
-        return client_.subscribe(subject, std::move(handler));
+        return std::make_shared<ores::nats::service::subscription>(
+            client_.subscribe(subject, std::move(handler)));
     }
 
     [[nodiscard]] result<std::vector<watchable_feed>>
