@@ -31,6 +31,9 @@ target_link_libraries(${name}.tests
         hedgr.model.lib
         hedgr.store.lib
         hedgr.session.lib
+        # The live market-window check opens curves the way the browser does,
+        # through its own source choice and curve grouping.
+        hedgr.ui.lib
         ores::logging
         ores::platform
         Catch2::Catch2WithMain

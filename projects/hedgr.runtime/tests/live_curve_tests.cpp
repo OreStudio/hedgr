@@ -19,6 +19,8 @@
  */
 #include "hedgr.runtime/service/read_service.hpp"
 #include "hedgr.runtime/worker/curve_worker.hpp"
+#include "hedgr.runtime/worker/market_worker.hpp"
+#include "hedgr.ui/render/series_browser_view.hpp"
 #include "hedgr.session/transport/session_client.hpp"
 #include "hedgr.session/transport/session_link.hpp"
 #include <catch2/catch_test_macros.hpp>
@@ -338,6 +340,142 @@ TEST_CASE("live curve: the rungs a curve's series name", "[.live-curve-shape]") 
     }
     std::fflush(stdout);
     session.disconnect();
+}
+
+/**
+ * What every curve instrument in the market window opens, read as the window
+ * reads it.
+ *
+ * The browser opens a curve instrument as the deployment's published curve
+ * when the catalogue lists its source under the published curves, and
+ * otherwise gathers the source's curve from the series catalogue and reads it
+ * as a term structure. This replays that choice for each curve instrument -
+ * the same catalogue read, the same source choice and the same grouping - and
+ * issues the read the window would, so a refusal is seen here before a person
+ * opens the row.
+ *
+ *     ... HEDGR_LIVE_* ... hedgr.runtime.tests "[.live-market-curves]"
+ */
+TEST_CASE("live market window: what each curve instrument opens",
+    "[.live-market-curves]") {
+    const auto* url = std::getenv("HEDGR_LIVE_URL");
+    const auto* principal = std::getenv("HEDGR_LIVE_PRINCIPAL");
+    const auto* password = std::getenv("HEDGR_LIVE_PASSWORD");
+    REQUIRE(url != nullptr);
+    REQUIRE(principal != nullptr);
+    REQUIRE(password != nullptr);
+
+    namespace transport = hedgr::session::transport;
+    namespace domain = hedgr::model::domain;
+    namespace worker = hedgr::runtime::worker;
+    transport::session_options options;
+    options.nats_url = url;
+    if (const auto* prefix = std::getenv("HEDGR_LIVE_PREFIX"))
+        options.subject_prefix = prefix;
+    options.wire_format = "msgpack";
+    if (const auto* ca = std::getenv("HEDGR_LIVE_CA"))
+        options.tls_ca = ca;
+    if (const auto* cert = std::getenv("HEDGR_LIVE_CERT"))
+        options.tls_cert = cert;
+    if (const auto* key = std::getenv("HEDGR_LIVE_KEY"))
+        options.tls_key = key;
+    options.request_timeout = std::chrono::seconds{120};
+
+    transport::session_client session(options);
+    REQUIRE(session.connect());
+    REQUIRE(session.authenticate(principal, password).has_value());
+    transport::session_client_link link(session);
+
+    /* The catalogue the browser holds: its series and its published curves. */
+    hedgr::model::event::event catalogue;
+    worker::run_market_read(link,
+        worker::read_request{worker::catalogue_request{}}, catalogue);
+    REQUIRE(catalogue.message.empty());
+    std::printf("catalogue: %zu series, %zu published curves\n",
+        catalogue.series.size(), catalogue.published_curves.size());
+
+    const auto instruments
+        = link.list_instruments(domain::instrument_filter{.kinds = {"curve"}});
+    REQUIRE(instruments.has_value());
+
+    std::size_t published = 0;
+    std::size_t unlisted = 0;
+    std::size_t no_source = 0;
+    std::size_t opened = 0;
+    std::map<std::string, std::vector<std::string>> refused;
+    for (const auto& instrument : *instruments) {
+        const auto series_id = hedgr::ui::render::opening_source_of(instrument);
+        if (series_id.empty()) {
+            ++no_source;
+            continue;
+        }
+        if (std::any_of(catalogue.published_curves.begin(),
+                catalogue.published_curves.end(), [&](const auto& curve) {
+                    return curve.series_id == series_id;
+                })) {
+            ++published;
+            continue;
+        }
+        const auto row = std::find_if(catalogue.series.begin(),
+            catalogue.series.end(),
+            [&](const auto& r) { return r.id == series_id; });
+        if (row == catalogue.series.end()) {
+            /*
+             * The browser opens this as a single series with no members, and
+             * the term-structure read indexes the first member's tenor.
+             */
+            ++unlisted;
+            std::printf("  unlisted '%s' source %.*s\n", instrument.name.c_str(),
+                static_cast<int>(series_id.size()), series_id.data());
+            continue;
+        }
+
+        auto group = hedgr::ui::render::curve_of(catalogue.series, *row);
+        if (group.members.empty()) {
+            group.members.push_back(&*row);
+            group.rungs.push_back(row->tenor);
+        }
+        worker::curve_request request{
+            .key = row->curve_key.empty() ? row->id : row->curve_key,
+            .label = instrument.name,
+            .published = false,
+            .member_ids = {},
+            .member_tenors = group.rungs};
+        for (const auto* member : group.members)
+            request.member_ids.push_back(member->id);
+        if (request.member_tenors.front().empty())
+            request.member_identity = row->identity;
+
+        hedgr::model::event::event answer;
+        answer.curve_key = request.key;
+        worker::run_curve_read(link, request, answer);
+        if (answer.message.empty() && answer.curve_pillars.size() >= 2) {
+            ++opened;
+            continue;
+        }
+        const auto reason = answer.message.empty()
+            ? std::format("{} pillars", answer.curve_pillars.size())
+            : answer.message;
+        refused[reason].push_back(std::format("{} ({} members, uri {})",
+            instrument.name, group.members.size(), row->uri));
+    }
+
+    std::size_t refused_count = 0;
+    for (const auto& [reason, names] : refused) {
+        refused_count += names.size();
+        std::printf("refused x%zu: %s\n", names.size(), reason.c_str());
+        for (std::size_t i = 0; i < names.size() && i < 3; ++i)
+            std::printf("    %s\n", names[i].c_str());
+    }
+    std::printf("%zu curve instruments: %zu published, %zu opened, %zu "
+                "refused, %zu unlisted, %zu without a source\n",
+        instruments->size(), published, opened, refused_count, unlisted,
+        no_source);
+    std::fflush(stdout);
+    session.disconnect();
+
+    CHECK(refused_count == 0);
+    CHECK(unlisted == 0);
 }
 
 /**
