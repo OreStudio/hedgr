@@ -53,8 +53,14 @@ namespace transport = hedgr::session::transport;
  * rebuild.
  */
 [[nodiscard]] std::chrono::milliseconds refresh_delay_for(int seconds) {
-    const auto life = std::chrono::seconds{seconds > 0 ? seconds : 1800};
-    return std::chrono::duration_cast<std::chrono::milliseconds>(life * 4 / 5);
+    /*
+     * In milliseconds before the division: four fifths of a whole number of
+     * seconds is not one, and one second's four fifths in seconds is zero,
+     * which refreshes the token without pause.
+     */
+    const std::chrono::milliseconds life =
+        std::chrono::seconds{seconds > 0 ? seconds : 1800};
+    return life * 4 / 5;
 }
 
 /**
@@ -674,8 +680,8 @@ void session_actor::run() {
 
         /*
          * A party change comes before the reads, because the token IAM answers
-         * with is the one every read from here on must carry. The tick subject
-         * is party scoped, so the subscription is rebuilt for the new party,
+         * with is the one every read from here on must carry. The feeds a party
+         * may watch are its own, so the subscription is rebuilt for the new party,
          * while the sink keeps its watch set: which series are worth watching
          * is the frame loop's answer, and it changes when the catalogue for
          * the new party arrives.
