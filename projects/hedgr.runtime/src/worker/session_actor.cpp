@@ -353,7 +353,7 @@ void session_actor::push_party_refused(const transport::session_error& error) co
     auto fact = for_session(options_);
     fact.kind = event::event_kind::session_party_refused;
     fact.code = std::string(transport::to_string(error.code));
-    fact.message = error.message;
+    fact.message = transport::describe(error);
     push(std::move(fact));
 }
 

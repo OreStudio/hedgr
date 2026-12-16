@@ -635,13 +635,23 @@ std::optional<session_effect> session_service::apply(
         retire(ev.instance_id, ev.account_id);
 
         /*
-         * The sentence a person reads stays first and the code follows it in
-         * brackets, so the tooltip carries both: the sentence says who to ask,
-         * the code says what to tell them.
+         * The sentence a person reads stays first, the instance's own reason
+         * follows it when it says something the sentence does not, and the
+         * code closes it in brackets: the sentence says what to do, the reason
+         * says why, and the code says what to tell an administrator. The
+         * reason is the one part only the instance knows - "rejected the
+         * credentials" without "account locked" sends a person to retype a
+         * password that was right.
          */
-        deps_->sessions.set_last_error(*handle,
-            ev.code.empty() ? ev.message
-                            : std::format("{} ({})", ev.message, ev.code));
+        {
+            std::string text = ev.message;
+            if (!ev.payload.empty() && ev.payload != ev.message)
+                text = text.empty() ? ev.payload
+                                    : std::format("{}: {}", text, ev.payload);
+            if (!ev.code.empty())
+                text = std::format("{} ({})", text, ev.code);
+            deps_->sessions.set_last_error(*handle, text);
+        }
         break;
     case model::event::event_kind::probe_result:
     case model::event::event_kind::store_unlocked:

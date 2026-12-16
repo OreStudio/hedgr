@@ -892,17 +892,6 @@ public:
         std::chrono::milliseconds timeout = {}) const;
 
     /**
-     * @brief Reads at least @p count of a series' newest ticks, if it has them.
-     *
-     * Starts at a minute and widens, see @c read_newest_ticks, so a read that
-     * repeats on a cadence stays small. The read may hold more than @p count.
-     *
-     * @pre the session is authenticated.
-     */
-    [[nodiscard]] result<market_series_read>
-    market_series_tail(std::string_view series_id, std::size_t count) const;
-
-    /**
      * @brief One series' ticks from @p from_ns up to @p to_ns.
      *
      * Reads the span, and once on a span halved from the old end when the

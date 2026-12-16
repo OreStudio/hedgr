@@ -30,7 +30,7 @@ void run_image_map_read(session::transport::session_link& link,
                 {.currency = image.currency, .image_id = image.image_id});
         }
     } else {
-        answer.message = images.error().message;
+        answer.message = hedgr::session::transport::describe(images.error());
     }
 }
 

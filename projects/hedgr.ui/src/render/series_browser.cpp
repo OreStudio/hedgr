@@ -413,9 +413,18 @@ void render_series_browser(hedgr::model::state::window_handle handle,
     catalogue_facts.reading = instruments.empty()
         && (catalogue_state == cat::catalogue_state::reading
             || catalogue_state == cat::catalogue_state::unread);
+    /*
+     * The instruments are a read of their own beside the series, so the
+     * catalogue can arrive whole with the instruments refused. Saying the
+     * deployment groups no instruments would then be a claim nobody measured:
+     * the refusal is what is drawn.
+     */
     catalogue_facts.read_failure =
         catalogue_state == cat::catalogue_state::failed
-        ? std::string_view{catalogue->error} : std::string_view{};
+        ? std::string_view{catalogue->error}
+        : (catalogue != nullptr && instruments.empty()
+                  ? std::string_view{catalogue->instruments_error}
+                  : std::string_view{});
     catalogue_facts.has_data = !instruments.empty();
     catalogue_facts.empty_what =
         "This deployment groups no market instruments for this session.";

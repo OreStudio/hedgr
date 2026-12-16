@@ -378,7 +378,8 @@ result<session_account> session_client::authenticate(std::string_view principal,
             nats_, login_request::nats_subject, request);
         if (!reply) {
             return fail(session_errc::protocol_error,
-                "the sign-in answer could not be decoded");
+                std::format("the sign-in answer could not be decoded: {}",
+                    reply.error().what()));
         }
 
         const auto& answer = *reply;
@@ -574,7 +575,8 @@ session_client::crm_rates(std::string_view party_id,
                 options_.request_timeout);
         if (!answer)
             return fail(session_errc::protocol_error,
-                "the CRM answer could not be decoded");
+                std::format("the CRM answer could not be decoded: {}",
+                    answer.error().what()));
         if (!answer->success)
             return fail(session_errc::protocol_error,
                 answer->message.empty()
@@ -624,7 +626,8 @@ session_client::crm_names(std::string_view party_id) const {
                     options_.request_timeout);
             if (!answer)
                 return fail(session_errc::protocol_error,
-                    "the CRM name answer could not be decoded");
+                    std::format("the CRM name answer could not be decoded: {}",
+                        answer.error().what()));
             if (answer->result.outcome != ores::utility::domain::outcome::ok)
                 return fail(session_errc::protocol_error,
                     answer->result.message);
@@ -670,7 +673,8 @@ session_client::currency_pair_conventions() const {
                     request, options_.request_timeout);
             if (!answer)
                 return fail(session_errc::protocol_error,
-                    "the pair convention answer could not be decoded");
+                    std::format("the pair convention answer could not be decoded: {}",
+                        answer.error().what()));
             if (answer->result.outcome != ores::utility::domain::outcome::ok)
                 return fail(session_errc::protocol_error,
                     answer->result.message);
@@ -715,7 +719,8 @@ session_client::currency_images() const {
                     options_.request_timeout);
             if (!answer)
                 return fail(session_errc::protocol_error,
-                    "the currencies answer could not be decoded");
+                    std::format("the currencies answer could not be decoded: {}",
+                        answer.error().what()));
             if (answer->result.outcome != ores::utility::domain::outcome::ok)
                 return fail(session_errc::protocol_error,
                     answer->result.message);
@@ -761,7 +766,8 @@ session_client::image_by_id(std::string_view image_id) const {
                 options_.request_timeout);
         if (!answer)
             return fail(session_errc::protocol_error,
-                "the image answer could not be decoded");
+                std::format("the image answer could not be decoded: {}",
+                    answer.error().what()));
         if (answer->result.outcome != ores::utility::domain::outcome::ok)
             return fail(session_errc::protocol_error, answer->result.message);
         if (answer->images.empty())
@@ -847,7 +853,8 @@ session_client::published_curves(std::uint32_t limit) const {
                 options_.request_timeout);
         if (!answer)
             return fail(session_errc::protocol_error,
-                "the published curves answer could not be decoded");
+                std::format("the published curves answer could not be decoded: {}",
+                    answer.error().what()));
         if (!answer->success)
             return fail(session_errc::read_refused,
                 answer->message.empty() ? "the deployment refused the curves"
@@ -888,7 +895,8 @@ session_client::published_curve_sets(std::string_view series_id,
                 options_.request_timeout);
         if (!answer)
             return fail(session_errc::protocol_error,
-                "the curve sets answer could not be decoded");
+                std::format("the curve sets answer could not be decoded: {}",
+                    answer.error().what()));
         if (!answer->success)
             return fail(session_errc::read_refused,
                 answer->message.empty() ? "the deployment refused the curve"
@@ -923,7 +931,8 @@ session_client::fx_vol_surface_blueprints(std::uint32_t limit) const {
                     request, options_.request_timeout);
             if (!answer)
                 return fail(session_errc::protocol_error,
-                    "the surface blueprint answer could not be decoded");
+                    std::format("the surface blueprint answer could not be decoded: {}",
+                        answer.error().what()));
             if (answer->result.outcome != ores::utility::domain::outcome::ok)
                 return fail(session_errc::read_refused,
                     answer->result.message.empty()
@@ -1024,7 +1033,8 @@ session_client::market_series_observations(std::string_view uri,
                 options_.request_timeout);
         if (!answer)
             return fail(session_errc::protocol_error,
-                "the observation answer could not be decoded");
+                std::format("the observation answer could not be decoded: {}",
+                    answer.error().what()));
         if (answer->result.outcome != ores::utility::domain::outcome::ok)
             return fail(session_errc::read_refused,
                 answer->result.message.empty()
@@ -1120,7 +1130,8 @@ session_client::market_series_evolution(std::string_view series_id,
                 options_.request_timeout);
         if (!answer)
             return fail(session_errc::protocol_error,
-                "the evolution answer could not be decoded");
+                std::format("the evolution answer could not be decoded: {}",
+                    answer.error().what()));
         if (!answer->success)
             return fail(session_errc::read_refused,
                 answer->message.empty()
@@ -1178,7 +1189,8 @@ result<int> session_client::refresh() {
                 refresh_request{}, options_.request_timeout);
         if (!reply) {
             return fail(session_errc::protocol_error,
-                "the token refresh answer could not be decoded");
+                std::format("the token refresh answer could not be decoded: {}",
+                    reply.error().what()));
         }
 
         const auto& answer = *reply;
@@ -1225,7 +1237,8 @@ result<void> session_client::choose_party(std::string_view party_id) {
                 options_.request_timeout);
         if (!reply) {
             return fail(session_errc::protocol_error,
-                "the party selection answer could not be decoded");
+                std::format("the party selection answer could not be decoded: {}",
+                    reply.error().what()));
         }
 
         const auto& answer = *reply;
@@ -1306,7 +1319,8 @@ result<void> session_client::logout() {
                     options_.request_timeout);
             if (!reply) {
                 return fail(session_errc::protocol_error,
-                    "the sign-out answer could not be decoded");
+                    std::format("the sign-out answer could not be decoded: {}",
+                        reply.error().what()));
             }
             if (!reply->success) {
                 return std::unexpected(session_error{
@@ -1500,7 +1514,8 @@ result<deployment_read> session_client::deployment() const {
                 options_.request_timeout);
         if (!types_answer) {
             return fail(session_errc::protocol_error,
-                "the tenant types answer could not be decoded");
+                std::format("the tenant types answer could not be decoded: {}",
+                    types_answer.error().what()));
         }
         if (types_answer->result.outcome != ores::utility::domain::outcome::ok) {
             return fail(session_errc::protocol_error,
@@ -1545,7 +1560,8 @@ result<deployment_read> session_client::deployment() const {
                     options_.request_timeout);
             if (!answer) {
                 return fail(session_errc::protocol_error,
-                    "the tenant count answer could not be decoded");
+                    std::format("the tenant count answer could not be decoded: {}",
+                        answer.error().what()));
             }
             if (answer->result.outcome
                 != ores::utility::domain::outcome::ok) {
@@ -1591,7 +1607,8 @@ result<deployment_read> session_client::deployment() const {
                 options_.request_timeout);
         if (!page) {
             return fail(session_errc::protocol_error,
-                "the tenant roster answer could not be decoded");
+                std::format("the tenant roster answer could not be decoded: {}",
+                    page.error().what()));
         }
         if (page->result.outcome != ores::utility::domain::outcome::ok) {
             return fail(session_errc::protocol_error,
@@ -1681,7 +1698,9 @@ session_client::market_series(std::uint32_t page_size) const {
                     << "The market series answer could not be decoded: "
                     << answer.error().what();
                 return fail(session_errc::protocol_error,
-                    "the market series answer could not be decoded");
+                    std::format("the market series answer could not be "
+                                "decoded: {}",
+                        answer.error().what()));
             }
             if (answer->result.outcome != ores::utility::domain::outcome::ok) {
                 return fail(session_errc::protocol_error,
@@ -1803,7 +1822,8 @@ result<hedgr::model::domain::fx_montage> session_client::fx_montage(
                 options_.request_timeout);
         if (!answer) {
             return fail(session_errc::protocol_error,
-                "the FX montage answer could not be decoded");
+                std::format("the FX montage answer could not be decoded: {}",
+                    answer.error().what()));
         }
         if (!answer->success) {
             return fail(session_errc::read_refused,
@@ -1900,7 +1920,8 @@ result<hedgr::model::domain::rate_ladder> session_client::rate_ladder(
                 options_.request_timeout);
         if (!answer) {
             return fail(session_errc::protocol_error,
-                "the rate ladder answer could not be decoded");
+                std::format("the rate ladder answer could not be decoded: {}",
+                    answer.error().what()));
         }
         if (!answer->success) {
             return fail(session_errc::read_refused,
@@ -1999,7 +2020,8 @@ session_client::list_instruments(
                     options_.request_timeout);
             if (!answer) {
                 return fail(session_errc::protocol_error,
-                    "the instrument answer could not be decoded");
+                    std::format("the instrument answer could not be decoded: {}",
+                        answer.error().what()));
             }
             if (!answer->success) {
                 return fail(session_errc::read_refused,
@@ -2059,7 +2081,8 @@ session_client::list_providers() const {
                     options_.request_timeout);
             if (!answer) {
                 return fail(session_errc::protocol_error,
-                    "the provider answer could not be decoded");
+                    std::format("the provider answer could not be decoded: {}",
+                        answer.error().what()));
             }
             if (answer->result.outcome != ores::utility::domain::outcome::ok) {
                 return fail(session_errc::read_refused,
@@ -2120,7 +2143,8 @@ session_client::list_feeds() const {
                     options_.request_timeout);
             if (!answer) {
                 return fail(session_errc::protocol_error,
-                    "the feed answer could not be decoded");
+                    std::format("the feed answer could not be decoded: {}",
+                        answer.error().what()));
             }
             if (answer->result.outcome != ores::utility::domain::outcome::ok) {
                 return fail(session_errc::read_refused,
@@ -2178,7 +2202,8 @@ session_client::list_watchable_feeds() const {
                 options_.request_timeout);
         if (!answer) {
             return fail(session_errc::protocol_error,
-                "the watchable feed answer could not be decoded");
+                std::format("the watchable feed answer could not be decoded: {}",
+                    answer.error().what()));
         }
         if (answer->result.outcome != ores::utility::domain::outcome::ok) {
             return fail(session_errc::read_refused,
@@ -2230,7 +2255,8 @@ series_identity(ores::nats::service::nats_client& nats,
         list_series_identities_request{}, timeout);
     if (!reply) {
         return fail(session_errc::protocol_error,
-            "the series identities could not be decoded");
+            std::format("the series identities could not be decoded: {}",
+                reply.error().what()));
     }
     if (!reply->success) {
         return fail(session_errc::read_refused,
@@ -2335,9 +2361,10 @@ session_client::market_series_ticks(std::string_view series_id,
             ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "The tick answer for series '" << series_id
                 << "' could not be decoded (from_ns " << from_ns << ", to_ns "
-                << to_ns << ")";
+                << to_ns << "): " << reply.error().what();
             return fail(session_errc::protocol_error,
-                "the tick answer could not be decoded");
+                std::format("the tick answer could not be decoded: {}",
+                    reply.error().what()));
         }
         auto read = series_read_from_ticks(*reply);
         if (!read) {
@@ -2390,16 +2417,6 @@ session_client::market_series_points(std::string_view series_id,
                   identity, timeout);
           };
     return read_first_load(fetch, clock_now_ns());
-}
-
-result<market_series_read>
-session_client::market_series_tail(std::string_view series_id,
-    std::size_t count) const {
-    const tick_fetch fetch = [this, series_id](const tick_span& span) {
-        return market_series_ticks(series_id, span.from_ns, span.to_ns);
-    };
-    return read_newest_ticks(fetch, clock_now_ns(),
-        hedgr::model::domain::market_tail_spans, count);
 }
 
 result<market_series_read>
