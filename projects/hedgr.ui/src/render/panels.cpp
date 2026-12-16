@@ -30,7 +30,7 @@
 #include "hedgr.ui/widget/view_state.hpp"
 #include "hedgr.model/state/tenant_key.hpp"
 #include "imgui.h"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <algorithm>
 
 #include <cstdint>
@@ -334,7 +334,7 @@ void trace_label_fallback(std::string_view series_id, std::string_view label,
     std::string_view why) {
     if (seen({series_id, label, why}))
         return;
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Flags for '" << label << "' (" << series_id << ") read from the "
         << "label, " << why;
 }
@@ -426,7 +426,7 @@ void trace_absent_flags(const render_input& input,
      * way to tell a missing map from a refused image. The line is emitted once
      * per state, so a steady window costs nothing.
      */
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "No flags for currencies '" << pair.base
         << "' / '" << pair.quote << "', tenant "
         << (tenant_id.empty() ? "none" : std::string{tenant_id})
@@ -498,12 +498,12 @@ void trace_view_state(std::string_view screen, std::string_view subject,
         return std::format(" as '{}'", identity);
     };
     if (verdict.reason.empty()) {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Window '" << named() << "'" << as() << " (" << screen
             << "): " << word(verdict.state);
         return;
     }
-    BOOST_LOG_SEV(lg(), verdict.state == view_state::error
+    ORES_LOG_SEV(lg(), verdict.state == view_state::error
             ? ores::logging::warn : ores::logging::info)
         << "Window '" << named() << "'" << as() << " (" << screen
         << "): " << word(verdict.state) << " - " << verdict.reason;

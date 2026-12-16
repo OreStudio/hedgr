@@ -23,7 +23,7 @@
 #include "hedgr.session/transport/session_error.hpp"
 #include "hedgr.session/transport/session_link.hpp"
 #include "hedgr.store/crypto/secret_box.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <algorithm>
 #include <chrono>
 #include <format>
@@ -364,7 +364,7 @@ bool session_actor::sign_in(transport::session_link& link) {
          * next, and a retry loop would only hide the decision behind a storm of
          * identical failures.
          */
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Session '" << key.instance_id << "' / '" << key.account_id
             << "' could not connect: " << connected.error().message;
         push_failure(connected.error());
@@ -411,7 +411,7 @@ bool session_actor::sign_in(transport::session_link& link) {
              * which tells a wrong master password from a broken crypto step
              * without either reaching a log as a secret.
              */
-            BOOST_LOG_SEV(lg(), ores::logging::error)
+            ORES_LOG_SEV(lg(), ores::logging::error)
                 << "The stored credential for '" << key.account_id
                 << "' could not be opened";
             push_failure(transport::session_error{
@@ -441,7 +441,7 @@ bool session_actor::sign_in(transport::session_link& link) {
     options_.credential.password.shrink_to_fit();
 
     if (!answer) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Sign-in for '" << key.account_id << "' on '" << key.instance_id
             << "' failed: " << answer.error().message << " ["
             << transport::to_string(answer.error().code) << "]";
@@ -465,7 +465,7 @@ bool session_actor::sign_in(transport::session_link& link) {
     push_authenticated(account);
     push_status(domain::session_status::authenticated);
 
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Session '" << key.instance_id << "' / '" << key.account_id
         << "' is authenticated as party '" << facts_.party_id << "'; its token "
            "lasts "
@@ -565,7 +565,7 @@ void session_actor::run() {
     if (const auto feeds = link.list_feeds(); feeds) {
         sink_->set_feeds(*feeds);
     } else {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The market feed read failed, so live ticks are routed by "
                "series URI alone and two publishers on one URI will "
                "interleave: " << transport::describe(feeds.error());
@@ -683,7 +683,7 @@ void session_actor::run() {
         if (party && *party != facts_.party_id) {
             const auto selected = link.switch_party(*party);
             if (!selected) {
-                BOOST_LOG_SEV(lg(), ores::logging::warn)
+                ORES_LOG_SEV(lg(), ores::logging::warn)
                     << "Acting as party '" << *party << "' for '"
                     << options_.key.account_id << "' was refused: "
                     << selected.error().message << " ["
@@ -700,7 +700,7 @@ void session_actor::run() {
                 if (signs_in)
                     arm_refresh(std::chrono::steady_clock::now());
                 push_party_changed();
-                BOOST_LOG_SEV(lg(), ores::logging::info)
+                ORES_LOG_SEV(lg(), ores::logging::info)
                     << "Session '" << options_.key.account_id << "' on '"
                     << options_.key.instance_id << "' now acts as party '"
                     << facts_.party_id << "'";
@@ -754,14 +754,14 @@ void session_actor::run() {
 
         if (signs_in && std::chrono::steady_clock::now() >= next_refresh) {
             const auto sent = std::chrono::steady_clock::now();
-            BOOST_LOG_SEV(lg(), ores::logging::info)
+            ORES_LOG_SEV(lg(), ores::logging::info)
                 << "Proactive token refresh triggered for '"
                 << options_.key.account_id << "' on '" << options_.key.instance_id
                 << "'";
             const auto refreshed = link.refresh();
             if (!refreshed) {
                 ++refresh_failures;
-                BOOST_LOG_SEV(lg(), ores::logging::warn)
+                ORES_LOG_SEV(lg(), ores::logging::warn)
                     << "Token refresh for '" << options_.key.account_id
                     << "' on '" << options_.key.instance_id << "' failed ("
                     << refresh_failures << " failed attempts): "
@@ -790,7 +790,7 @@ void session_actor::run() {
             } else {
                 next_refresh = std::chrono::steady_clock::time_point::max();
             }
-            BOOST_LOG_SEV(lg(), ores::logging::info)
+            ORES_LOG_SEV(lg(), ores::logging::info)
                 << "Proactive token refresh succeeded for '"
                 << options_.key.account_id << "' on '" << options_.key.instance_id
                 << "'; next refresh in "
@@ -834,7 +834,7 @@ void session_actor::run() {
     if (logout_on_stop_.load(std::memory_order_acquire) && !session_failed
         && stream && stream->connected()) {
         if (const auto signed_out = link.logout(); !signed_out) {
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Signing out of '" << options_.key.instance_id << "' / '"
                 << options_.key.account_id << "' was refused: "
                 << signed_out.error().message;

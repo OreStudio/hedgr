@@ -35,7 +35,7 @@
 #include "hedgr.ui/sound/pack.hpp"
 #include "hedgr.ui/theme/theme.hpp"
 #include "hedgr.ui/widget/capture.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include "ores.nats/domain/wire_format.hpp"
 #include "ores.platform/process/executable.hpp"
 
@@ -57,7 +57,6 @@
 #error "Hedgr needs ImGui's docking branch: the imgui port's docking-experimental feature."
 #endif
 
-#include <boost/log/trivial.hpp>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -71,7 +70,7 @@ namespace hedgr::imgui::app {
 
 /*
  * At namespace scope, not inside lg(): a using-directive in a function body
- * does not reach the BOOST_LOG_SEV call sites in the functions that use it.
+ * does not reach the ORES_LOG_SEV call sites in the functions that use it.
  */
 using namespace ores::logging;
 
@@ -97,7 +96,7 @@ auto& lg() {
 
 void glfw_error_callback(int code, const char* description) {
     /* Named code, not error: a parameter called error shadows the severity. */
-    BOOST_LOG_SEV(lg(), error) << "GLFW error " << code << ": " << description;
+    ORES_LOG_SEV(lg(), error) << "GLFW error " << code << ": " << description;
 }
 
 /*
@@ -145,7 +144,7 @@ application::application(config::options cfg, std::filesystem::path capture_path
 application::~application() = default;
 
 void application::run() {
-    BOOST_LOG_SEV(lg(), info) << "Starting Hedgr.";
+    ORES_LOG_SEV(lg(), info) << "Starting Hedgr.";
 
     /*
      * The configuration describes the instance to seed on a first run. After the
@@ -162,10 +161,10 @@ void application::run() {
         seed.wire_format = ores::nats::to_string(cfg_.connection->format);
     }
 
-    BOOST_LOG_SEV(lg(), info)
+    ORES_LOG_SEV(lg(), info)
         << "Store: " << cfg_.database_path.string();
     if (auto started = manager_.start(cfg_.database_path, seed); !started) {
-        BOOST_LOG_SEV(lg(), error)
+        ORES_LOG_SEV(lg(), error)
             << "Could not open the store: " << started.error();
     }
 
@@ -185,7 +184,7 @@ void application::run() {
      */
     sound_.start();
     if (!sound_.started()) {
-        BOOST_LOG_SEV(lg(), info)
+        ORES_LOG_SEV(lg(), info)
             << "No audio output device, so sounds will be silent.";
     }
 
@@ -230,11 +229,11 @@ void application::run() {
      * frame the prompt is first drawn rather than after a visible pause.
      */
     if (!cfg_.master_password.empty()) {
-        BOOST_LOG_SEV(lg(), info)
+        ORES_LOG_SEV(lg(), info)
             << "A master password was supplied in the environment";
         workspace_.unlock_with(cfg_.master_password);
     } else {
-        BOOST_LOG_SEV(lg(), info)
+        ORES_LOG_SEV(lg(), info)
             << "No master password was supplied; the store starts locked";
     }
 
@@ -288,7 +287,7 @@ void application::run() {
      * the first frame happens to contain, which is how a broken tree shipped.
      */
     if (!capture_path_.empty()) {
-        BOOST_LOG_SEV(lg(), debug)
+        ORES_LOG_SEV(lg(), debug)
             << "Capture requested: " << capture_path_.string() << " at frame "
             << capture_frame_;
     }
@@ -296,7 +295,7 @@ void application::run() {
     ui::widget::start_capture_run();
     auto* window = initialise_graphics();
     if (window == nullptr) {
-        BOOST_LOG_SEV(lg(), error) << "Failed to initialise graphics.";
+        ORES_LOG_SEV(lg(), error) << "Failed to initialise graphics.";
         return;
     }
 
@@ -317,12 +316,12 @@ void application::run() {
     manager_.commands().set_wake(&glfwPostEmptyEvent);
     manager_.events().set_wake(&glfwPostEmptyEvent);
 
-    BOOST_LOG_SEV(lg(), debug) << "Entering the frame loop";
+    ORES_LOG_SEV(lg(), debug) << "Entering the frame loop";
     render_loop(window);
-    BOOST_LOG_SEV(lg(), debug) << "Left the frame loop";
+    ORES_LOG_SEV(lg(), debug) << "Left the frame loop";
 
     if (auto saved = manager_.save_windows(); !saved)
-        BOOST_LOG_SEV(lg(), warn)
+        ORES_LOG_SEV(lg(), warn)
             << "Could not save the window wall: " << saved.error();
     workspace_.save_market_view(market_view_path);
     manager_.stop();
@@ -330,7 +329,7 @@ void application::run() {
     manager_.events().set_wake(nullptr);
     shutdown_graphics(window);
 
-    BOOST_LOG_SEV(lg(), info) << "Hedgr finished.";
+    ORES_LOG_SEV(lg(), info) << "Hedgr finished.";
 }
 
 GLFWwindow* application::initialise_graphics() {
@@ -351,7 +350,7 @@ GLFWwindow* application::initialise_graphics() {
     const bool force_x11 =
         platform != nullptr && std::string_view(platform) == "x11";
     if (platform != nullptr && *platform != '\0' && !force_x11) {
-        BOOST_LOG_SEV(lg(), warn) << "HEDGR_PLATFORM=" << platform
+        ORES_LOG_SEV(lg(), warn) << "HEDGR_PLATFORM=" << platform
                                   << " is not understood; only x11 is.";
     }
     const bool prefer_wayland =
@@ -366,14 +365,14 @@ GLFWwindow* application::initialise_graphics() {
 
 #if defined(GLFW_PLATFORM_WAYLAND)
     if (!initialised && prefer_wayland) {
-        BOOST_LOG_SEV(lg(), warn) << "Wayland initialisation failed; falling back to X11.";
+        ORES_LOG_SEV(lg(), warn) << "Wayland initialisation failed; falling back to X11.";
         glfwInitHint(GLFW_PLATFORM, GLFW_ANY_PLATFORM);
         initialised = glfwInit() == GLFW_TRUE;
     }
 #endif
 
     if (!initialised) {
-        BOOST_LOG_SEV(lg(), error) << "Failed to initialise GLFW.";
+        ORES_LOG_SEV(lg(), error) << "Failed to initialise GLFW.";
         return nullptr;
     }
 
@@ -435,7 +434,7 @@ GLFWwindow* application::initialise_graphics() {
         const GLFWvidmode* mode =
             monitor != nullptr ? glfwGetVideoMode(monitor) : nullptr;
         if (mode == nullptr) {
-            BOOST_LOG_SEV(lg(), error)
+            ORES_LOG_SEV(lg(), error)
                 << "Cannot size a capture: the compositor names no output mode.";
             glfwTerminate();
             return nullptr;
@@ -447,7 +446,7 @@ GLFWwindow* application::initialise_graphics() {
     GLFWwindow* window =
         glfwCreateWindow(windowed_width_, windowed_height_, "Hedgr", nullptr, nullptr);
     if (window == nullptr) {
-        BOOST_LOG_SEV(lg(), error) << "Failed to create GLFW window.";
+        ORES_LOG_SEV(lg(), error) << "Failed to create GLFW window.";
         glfwTerminate();
         return nullptr;
     }
@@ -455,7 +454,7 @@ GLFWwindow* application::initialise_graphics() {
     glfwSwapInterval(1);
 
     if (glewInit() != GLEW_OK) {
-        BOOST_LOG_SEV(lg(), error) << "Failed to initialise OpenGL loader.";
+        ORES_LOG_SEV(lg(), error) << "Failed to initialise OpenGL loader.";
         glfwDestroyWindow(window);
         glfwTerminate();
         return nullptr;
@@ -492,7 +491,7 @@ GLFWwindow* application::initialise_graphics() {
         (io.BackendFlags & ImGuiBackendFlags_PlatformHasViewports) != 0)
         .string();
     io.IniFilename = ini_path_.c_str();
-    BOOST_LOG_SEV(lg(), info) << "Platform " << io.BackendPlatformName
+    ORES_LOG_SEV(lg(), info) << "Platform " << io.BackendPlatformName
         << "; windows "
         << ((io.BackendFlags & ImGuiBackendFlags_PlatformHasViewports) != 0
             ? "can" : "cannot (set HEDGR_PLATFORM=x11)")
@@ -517,7 +516,7 @@ GLFWwindow* application::initialise_graphics() {
     load_instance_icon_textures();
     load_intro_logo();
 
-    BOOST_LOG_SEV(lg(), info) << "Graphics initialised successfully.";
+    ORES_LOG_SEV(lg(), info) << "Graphics initialised successfully.";
     return window;
 }
 
@@ -528,7 +527,7 @@ void application::load_background_texture() {
         exe_path.parent_path().parent_path() / "share" / "hedgr.imgui" / "background.jpeg";
 
     if (!fs::exists(image_path)) {
-        BOOST_LOG_SEV(lg(), warn) << "Background image not found: " << image_path;
+        ORES_LOG_SEV(lg(), warn) << "Background image not found: " << image_path;
         return;
     }
 
@@ -536,7 +535,7 @@ void application::load_background_texture() {
     unsigned char* data =
         stbi_load(image_path.string().c_str(), &background_width_, &background_height_, &channels, 4);
     if (data == nullptr) {
-        BOOST_LOG_SEV(lg(), warn)
+        ORES_LOG_SEV(lg(), warn)
             << "Failed to load background image: " << stbi_failure_reason();
         return;
     }
@@ -549,7 +548,7 @@ void application::load_background_texture() {
                  GL_UNSIGNED_BYTE, data);
     stbi_image_free(data);
 
-    BOOST_LOG_SEV(lg(), info)
+    ORES_LOG_SEV(lg(), info)
         << "Loaded background image: " << background_width_ << "x" << background_height_;
 }
 
@@ -565,7 +564,7 @@ void application::load_instance_icon_textures() {
      */
     const auto directory = ui::icon::instance_icon_directory();
     if (directory.empty()) {
-        BOOST_LOG_SEV(lg(), warn)
+        ORES_LOG_SEV(lg(), warn)
             << "Instance icon directory not found; no illustrations will be drawn.";
         return;
     }
@@ -581,7 +580,7 @@ void application::load_instance_icon_textures() {
     std::error_code ec;
     const fs::directory_iterator entries(directory, ec);
     if (ec) {
-        BOOST_LOG_SEV(lg(), warn)
+        ORES_LOG_SEV(lg(), warn)
             << "Could not read the instance icon directory: " << ec.message();
         return;
     }
@@ -601,7 +600,7 @@ void application::load_instance_icon_textures() {
              * has no texture and the interface draws its own fallback for it,
              * which is the same thing it does for an instance with no key.
              */
-            BOOST_LOG_SEV(lg(), warn) << "Failed to load instance icon "
+            ORES_LOG_SEV(lg(), warn) << "Failed to load instance icon "
                 << entry.path() << ": " << stbi_failure_reason();
             continue;
         }
@@ -616,7 +615,7 @@ void application::load_instance_icon_textures() {
             });
     }
 
-    BOOST_LOG_SEV(lg(), info) << "Loaded " << instance_icons_.entries.size()
+    ORES_LOG_SEV(lg(), info) << "Loaded " << instance_icons_.entries.size()
                               << " instance icon(s).";
 }
 
@@ -646,7 +645,7 @@ void application::load_intro_logo() {
     if (const auto path = ui::render::logo_svg_path(); !path.empty())
         intro_logo_svg_ = ui::render::read_text_file(path);
     if (intro_logo_svg_.empty())
-        BOOST_LOG_SEV(lg(), warn) << "Intro logo not found.";
+        ORES_LOG_SEV(lg(), warn) << "Intro logo not found.";
 }
 
 void application::release_instance_icon_textures() {
@@ -674,7 +673,7 @@ void application::toggle_fullscreen(GLFWwindow* window) {
         const GLFWvidmode* mode =
             monitor != nullptr ? glfwGetVideoMode(monitor) : nullptr;
         if (monitor == nullptr || mode == nullptr) {
-            BOOST_LOG_SEV(lg(), warn)
+            ORES_LOG_SEV(lg(), warn)
                 << "Cannot go fullscreen: the compositor names no output mode.";
             return;
         }
@@ -710,7 +709,7 @@ void application::capture_frame(GLFWwindow* window) {
 
     std::ofstream out(capture_path_, std::ios::binary);
     if (!out) {
-        BOOST_LOG_SEV(lg(), error) << "Could not open capture file: " << capture_path_;
+        ORES_LOG_SEV(lg(), error) << "Could not open capture file: " << capture_path_;
         return;
     }
     out << "P6\n" << display_w << " " << display_h << "\n255\n";
@@ -720,7 +719,7 @@ void application::capture_frame(GLFWwindow* window) {
                                           static_cast<std::size_t>(display_w) * 3),
                   static_cast<std::streamsize>(display_w) * 3);
     }
-    BOOST_LOG_SEV(lg(), info) << "Captured frame to " << capture_path_;
+    ORES_LOG_SEV(lg(), info) << "Captured frame to " << capture_path_;
 }
 
 void application::render_loop(GLFWwindow* window) {
@@ -882,7 +881,7 @@ void application::render_loop(GLFWwindow* window) {
                 frame_now_ns - intro_.started_ns);
             if (!intro_first_frame_logged_) {
                 intro_first_frame_logged_ = true;
-                BOOST_LOG_SEV(lg(), info)
+                ORES_LOG_SEV(lg(), info)
                     << "Intro first frame: drawn at " << frame_now_ns
                     << " ns, " << (frame_now_ns - intro_.started_ns) / 1'000'000
                     << " ms after the visual clock started";

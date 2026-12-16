@@ -18,7 +18,7 @@
  *
  */
 #include "hedgr.runtime/worker/tick_sink.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <algorithm>
 #include <utility>
 
@@ -40,7 +40,7 @@ void tick_sink::set_feeds(
     providers_.clear();
     for (const auto& feed : feeds)
         providers_.try_emplace(feed.name, feed.publisher_code);
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Tick routing knows " << providers_.size() << " producers";
 }
 
@@ -100,7 +100,7 @@ void tick_sink::on_tick(const session::market::tick& tick) {
     const bool attributed = producer != providers_.end();
     if (!attributed && !providers_.empty()) {
         if (unattributed_.fetch_add(1, std::memory_order_relaxed) == 0) {
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Dropping ticks of producer '" << tick.source
                 << "' on '" << tick.series_uri
                 << "': no feed names it, so no provider owns them";
@@ -116,7 +116,7 @@ void tick_sink::on_tick(const session::market::tick& tick) {
         entry.aggregator.on_tick(tick.at_ns, tick.value);
         ticks_.fetch_add(1, std::memory_order_relaxed);
         if (first) {
-            BOOST_LOG_SEV(lg(), ores::logging::info)
+            ORES_LOG_SEV(lg(), ores::logging::info)
                 << "First live tick for series '" << tick.series_uri
                 << "' from producer '" << tick.source << "' at '"
                 << tick.at_ns << "'";

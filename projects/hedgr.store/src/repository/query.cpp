@@ -19,7 +19,7 @@
  */
 #include "hedgr.store/repository/query.hpp"
 #include "hedgr.store/sqlite/database.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <chrono>
 #include <ctime>
 #include <iomanip>
@@ -38,7 +38,7 @@ namespace {
 }
 
 void skip_corrupt_row(std::string_view table, const sqlite::store_error& error) {
-    BOOST_LOG_SEV(lg(), ores::logging::warn)
+    ORES_LOG_SEV(lg(), ores::logging::warn)
         << "Skipping a row of '" << table << "' that cannot be read: "
         << error.message;
 }

@@ -33,7 +33,7 @@
 #include "hedgr.ui/widget/status_foot.hpp"
 #include "hedgr.ui/widget/tabs.hpp"
 #include "hedgr.ui/widget/view_state.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include "imgui.h"
 #include <algorithm>
 #include <array>
@@ -115,7 +115,7 @@ void open_screen(hedgr::ui::render::command_centre_ui_state& state,
         state.screens.emplace_back(id);
     state.active = std::string{id};
     state.select_next = true;
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Command centre screen '" << id << "' opened";
 }
 
@@ -427,7 +427,7 @@ void render_command_centre_window(hedgr::model::state::window_handle handle,
      */
     if (!session) {
         if (!scratch.session_loss_reported) {
-            BOOST_LOG_SEV(lg(), ores::logging::info)
+            ORES_LOG_SEV(lg(), ores::logging::info)
                 << "Command centre for '" << instance_name
                 << "' has no signed-in session";
             scratch.session_loss_reported = true;
@@ -448,7 +448,7 @@ void render_command_centre_window(hedgr::model::state::window_handle handle,
      */
     if (bootstrap != nullptr && bootstrap->in_bootstrap_mode) {
         if (!scratch.bootstrap_reported) {
-            BOOST_LOG_SEV(lg(), ores::logging::info)
+            ORES_LOG_SEV(lg(), ores::logging::info)
                 << "Command centre for '" << instance_name
                 << "' is showing the bootstrap card";
             scratch.bootstrap_reported = true;

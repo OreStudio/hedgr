@@ -19,7 +19,7 @@
  */
 #include "hedgr.runtime/worker/curve_worker.hpp"
 #include "hedgr.model/state/curve_table.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -128,7 +128,7 @@ void run_curve_read(hedgr::session::transport::session_link& link,
             curve_instants);
         if (!sets) {
             answer.message = transport::describe(sets.error());
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "The published curve '" << request.key << "' failed: "
                 << answer.message;
             return;
@@ -136,14 +136,14 @@ void run_curve_read(hedgr::session::transport::session_link& link,
         auto reading = service::read_published_curves(*sets);
         if (reading.pillars.empty()) {
             answer.message = "the deployment published no pillar for this curve";
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "The published curve '" << request.key
                 << "' answered " << sets->size() << " sets and no pillar";
             return;
         }
         if (!request.label.empty())
             reading.label = request.label;
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Published curve '" << request.key << "' (" << reading.label
             << "): " << reading.pillars.size() << " pillars, "
             << reading.as_of_ns.size() << " instants";
@@ -195,7 +195,7 @@ void run_curve_read(hedgr::session::transport::session_link& link,
             request.member_identity, from_ns, now_ns);
         if (!read) {
             answer.message = transport::describe(read.error());
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "The evolution of curve '" << request.key
                 << "' failed: " << answer.message;
             return;
@@ -217,7 +217,7 @@ void run_curve_read(hedgr::session::transport::session_link& link,
                 "{} nodes, {} instants)",
                 read->fields.size(), read->nodes.size(),
                 read->instants.size());
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Curve '" << request.key << "': " << answer.message;
             return;
         }
@@ -240,7 +240,7 @@ void run_curve_read(hedgr::session::transport::session_link& link,
         }
         if (!request.label.empty())
             reading.label = request.label;
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Curve '" << request.key << "' from the deployment's own shape ("
             << reading.label << "): " << reading.pillars.size()
             << " pillars, " << reading.as_of_ns.size() << " instants, axes '"
@@ -288,14 +288,14 @@ void run_curve_read(hedgr::session::transport::session_link& link,
     auto reading = build_curve(by_term, max_history);
     if (reading.pillars.empty()) {
         answer.message = "the curve's tenors hold no observations";
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The curve '" << request.key << "' has " << count
             << " members and no observation";
         return;
     }
     if (!request.label.empty())
         reading.label = request.label;
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Curve '" << request.key << "' from " << count << " members ("
         << reading.label << "): " << reading.pillars.size() << " pillars, "
         << reading.as_of_ns.size() << " instants";

@@ -21,7 +21,7 @@
 #include "hedgr.store/repository/ddl.hpp"
 #include "hedgr.store/repository/entity.hpp"
 #include "hedgr.store/sqlite/database.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <format>
@@ -236,24 +236,24 @@ result<void> apply(sqlite::database& db) {
         return std::unexpected(stored.error());
 
     if (!stored.value()) {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Creating a new store at " << db.path().string()
             << " at schema version " << current_version;
     } else {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Store at " << db.path().string() << " is at schema version "
             << stored.value().value() << ", expected " << current_version;
     }
 
     if (stored.value() && stored.value().value() != current_version) {
         if (stored.value().value() != migrated_from_version) {
-            BOOST_LOG_SEV(lg(), ores::logging::error)
+            ORES_LOG_SEV(lg(), ores::logging::error)
                 << "Refusing a store at version " << stored.value().value()
                 << ": this build expects version " << current_version;
             return std::unexpected(
                 version_mismatch(db.path(), stored.value().value()));
         }
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Migrating the store from version " << migrated_from_version
             << " to " << current_version;
         if (auto migrated = migrate_eight_to_nine(db); !migrated)

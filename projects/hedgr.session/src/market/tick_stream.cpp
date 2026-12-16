@@ -18,7 +18,7 @@
  *
  */
 #include "hedgr.session/market/tick_stream.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include "ores.marketdata.api/datum/market_datum.hpp"
 #include "ores.marketdata.api/domain/tick_subjects.hpp"
 #include "ores.marketdata.api/messaging/operations_protocol.hpp"
@@ -109,18 +109,18 @@ bool market_tick_stream::connect() {
     last_error_.clear();
     if (auto opened = link_.connect(); !opened) {
         last_error_ = opened.error().message;
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Tick stream could not connect: " << last_error_;
         return false;
     }
     if (auto resumed = link_.resume(token_, principal_); !resumed) {
         last_error_ = resumed.error().message;
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Tick stream could not resume the session: " << last_error_;
         link_.disconnect();
         return false;
     }
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Tick stream connected for party '" << party_id_ << "'";
     return true;
 }
@@ -160,7 +160,7 @@ bool market_tick_stream::subscribe(tick_handler handler) {
                 if (auto tick = decode_tick(msg.data, codec)) {
                     handler(*tick);
                 } else if (!warned->exchange(true)) {
-                    BOOST_LOG_SEV(lg(), ores::logging::warn)
+                    ORES_LOG_SEV(lg(), ores::logging::warn)
                         << "Could not decode a market tick on '" << subject
                         << "' (" << msg.data.size() << " bytes)";
                 }
@@ -170,7 +170,7 @@ bool market_tick_stream::subscribe(tick_handler handler) {
         return true;
     } catch (const std::exception& e) {
         last_error_ = e.what();
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Tick subscription failed: " << last_error_;
         return false;
     }

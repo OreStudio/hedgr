@@ -31,7 +31,7 @@
 #include "hedgr.ui/widget/status_foot.hpp"
 #include "hedgr.ui/widget/view_state.hpp"
 #include "imgui.h"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include "implot.h"
 #include <algorithm>
 #include <array>
@@ -254,7 +254,7 @@ void open_curve(const render_input& input,
         request.member_ids.push_back(group.members[i]->id);
         request.member_tenors.push_back(group.rungs[i]);
     }
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Curve '" << label << "' (" << row.id << ") opens with "
         << group.members.size() << " rungs"
         << (group.field.empty() ? std::string{} : " by '" + group.field + "'");
@@ -309,14 +309,14 @@ void open_instrument(const render_input& input,
                 if (surface.base_currency != pair.base
                     || surface.quote_currency != pair.quote)
                     continue;
-                BOOST_LOG_SEV(lg(), ores::logging::info)
+                ORES_LOG_SEV(lg(), ores::logging::info)
                     << "Surface instrument '" << instrument.name
                     << "' opens blueprint '" << surface.name << "'";
                 request_vol_surface_window(input, session, surface);
                 return;
             }
         }
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Surface instrument '" << instrument.name
             << "' has no blueprint for " << pair.base << "/" << pair.quote
             << "; nothing to open";
@@ -325,7 +325,7 @@ void open_instrument(const render_input& input,
 
     const auto* source = opening_source(instrument);
     if (source == nullptr) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Instrument '" << instrument.name << "' (" << instrument.kind
             << ") names no source series, so there is nothing to open";
         return;
@@ -335,7 +335,7 @@ void open_instrument(const render_input& input,
      * deployment refused or never observed is a question that is answered from
      * this line alone, without a screenshot.
      */
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Instrument '" << instrument.name << "' (" << instrument.kind
         << ") opens provider '" << source->provider_code << "' ("
         << (domain::is_reference_source(*source) ? "reference" : "priced")
@@ -350,7 +350,7 @@ void open_instrument(const render_input& input,
     }
 
     if (published_under(catalogue, source->series_id)) {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Curve instrument '" << instrument.name
             << "' opens as the published curve under '" << source->series_id
             << "'";
@@ -382,7 +382,7 @@ void open_instrument(const render_input& input,
     request.series_label = instrument.name;
     request.curve_key = source->series_id;
     request.curve_label = instrument.name;
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Instrument '" << instrument.name << "' opens as the single series '"
         << source->series_id << "' (the catalogue does not list it)";
     input.commands.push(std::move(request));
@@ -508,7 +508,7 @@ void render_series_browser(hedgr::model::state::window_handle handle,
      * question about this line rather than about the screen.
      */
     if (rebuilt)
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Instruments listed for party '"
             << (state.market_party_id.empty() ? std::string{"any"}
                                               : state.market_party_id)

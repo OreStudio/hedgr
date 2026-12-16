@@ -29,7 +29,7 @@
 #include "hedgr.ui/widget/status_foot.hpp"
 #include "hedgr.ui/widget/view_state.hpp"
 #include "imgui.h"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <algorithm>
 #include <format>
 #include <cstddef>
@@ -126,7 +126,7 @@ void request_ladder(const render_input& input, std::string_view window_id,
         : std::format("{} {}", currency,
               instrument_type.empty() ? "rates" : instrument_type);
     input.commands.push(std::move(request));
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Rates window asks for " << request.currency << " "
         << request.instrument_type << " (was " << ladder.currency << " "
         << ladder.instrument_type << ")";

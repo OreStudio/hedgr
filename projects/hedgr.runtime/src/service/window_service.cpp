@@ -18,9 +18,8 @@
  *
  */
 #include "hedgr.runtime/service/window_service.hpp"
-#include "ores.logging/boost_severity.hpp"
+#include "ores.logging/logger.hpp"
 #include "support.hpp"
-#include <boost/log/sources/severity_feature.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -407,7 +406,7 @@ open_outcome window_service::open(const command::command& cmd) {
                         terms->member_ids = cmd.member_ids;
                         terms->member_tenors = cmd.member_tenors;
                         terms->label = cmd.series_label;
-                        BOOST_LOG_SEV(lg(), ores::logging::info)
+                        ORES_LOG_SEV(lg(), ores::logging::info)
                             << "Curve window '" << key << "' reopened with "
                             << cmd.member_ids.size() << " rungs";
                     }
@@ -502,7 +501,7 @@ open_outcome window_service::open(const command::command& cmd) {
                 std::format("cannot save window {}", spec.id), saved.error())};
     }
 
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Opened window '" << spec.id << "' of kind '"
         << domain::to_string(spec.kind) << "'";
     return outcome;
@@ -520,7 +519,7 @@ open_outcome window_service::open_landing(std::string_view instance_id,
 
 std::optional<refusal>
 window_service::close(const command::command& cmd) {
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Closing window '" << cmd.window_id << "'";
     const auto handle = windows_.find(cmd.window_id);
     if (!handle) {
@@ -628,7 +627,7 @@ void window_service::rebind(std::string_view instance_id,
         hold_series(window, instance_id, account_id);
         windows_.set_next_refresh_ns(window,
             deadline_for(traits_of(spec.kind).on_rebind, spec.cadence));
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Rebound restored window '" << spec.id << "' to '"
             << instance_id << "' / '" << account_id << "'";
     }
@@ -696,13 +695,13 @@ void window_service::resolve_series(std::string_view instance_id,
             continue;
         const auto* row = row_named(*catalogue, *label, party);
         if (row == nullptr) {
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Restored window '" << windows_.id(window) << "' names "
                 << "series '" << *series_id << "' ('" << *label
                 << "') that the catalogue does not list and no label matches";
             continue;
         }
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Restored window '" << windows_.id(window) << "' re-pointed from "
             << "series '" << *series_id << "' to '" << row->id << "' ('"
             << *label << "')";

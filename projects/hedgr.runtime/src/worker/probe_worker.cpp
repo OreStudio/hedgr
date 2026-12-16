@@ -21,7 +21,7 @@
 #include "hedgr.model/event/event.hpp"
 #include "hedgr.session/transport/session_client.hpp"
 #include "hedgr.session/transport/session_error.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/detached.hpp>
@@ -117,19 +117,19 @@ void push_result(event_queue& events, const domain::instance& instance,
      * operator will want in the log after the fact.
      */
     if (reach == domain::reachability::unreachable) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Probe of '" << instance.name << "' (" << instance.nats_url
             << ") could not reach the broker: " << detail;
     } else if (ready == domain::readiness::service_missing) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Probe of '" << instance.name << "' (" << instance.nats_url
             << ") reached the broker but IAM did not answer: " << detail;
     } else if (ready == domain::readiness::bootstrapping) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Probe of '" << instance.name << "' found the deployment in "
                "bootstrap mode";
     } else {
-        BOOST_LOG_SEV(lg(), ores::logging::debug)
+        ORES_LOG_SEV(lg(), ores::logging::debug)
             << "Probe of '" << instance.name << "' (" << instance.nats_url
             << ") is ready in " << latency_us << " us";
     }

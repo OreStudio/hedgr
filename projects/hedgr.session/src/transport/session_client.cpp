@@ -56,7 +56,7 @@
 #include "hedgr.session/market/series_summary.hpp"
 #include "hedgr.model/domain/market.hpp"
 #include "hedgr.session/transport/tick_span.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include "ores.nats/service/request_helpers.hpp"
 #include <boost/lexical_cast.hpp>
 #include <boost/uuid/uuid_io.hpp>
@@ -262,7 +262,7 @@ result<void> session_client::connect() {
          * the deployment decodes json answers every request with a decode
          * failure, which reads as the instance being broken.
          */
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Refusing to connect: wire format '" << options_.wire_format
             << "' is not understood";
         return fail(session_errc::protocol_error,
@@ -281,7 +281,7 @@ result<void> session_client::connect() {
          * did not answer.
          */
         if (auto unreadable = unreadable_tls_file(options_)) {
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Refusing to connect to " << options_.nats_url
                 << ": " << unreadable->message;
             return std::unexpected(std::move(*unreadable));
@@ -296,7 +296,7 @@ result<void> session_client::connect() {
      * connect_timeout has no counterpart in the wrapped client's options, so
      * it is recorded for the caller and not yet honoured on the wire.
      */
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Connecting to " << options_.nats_url << " (prefix '"
         << options_.subject_prefix << "', wire " << options_.wire_format
         << ", tls " << (options_.uses_tls() ? "yes" : "no") << ")";
@@ -306,7 +306,7 @@ result<void> session_client::connect() {
     } catch (const std::exception& e) {
         connected_ = false;
         auto failure = connect_failure(e);
-        BOOST_LOG_SEV(lg(), ores::logging::error)
+        ORES_LOG_SEV(lg(), ores::logging::error)
             << "Could not connect to " << options_.nats_url << ": "
             << failure.error().message << " ["
             << to_string(failure.error().code) << "]";
@@ -314,14 +314,14 @@ result<void> session_client::connect() {
     } catch (...) {
         connected_ = false;
         auto failure = connect_failure();
-        BOOST_LOG_SEV(lg(), ores::logging::error)
+        ORES_LOG_SEV(lg(), ores::logging::error)
             << "Could not connect to " << options_.nats_url
             << " for an unnamed reason";
         return failure;
     }
 
     connected_ = true;
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Connected to " << options_.nats_url;
     return {};
 }
@@ -331,7 +331,7 @@ void session_client::disconnect() {
      * The credential goes first: a connection dropped while a token is still
      * held is a session that could be resumed by accident.
      */
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Disconnecting from " << options_.nats_url;
     try {
         nats_.clear_auth();
@@ -362,7 +362,7 @@ result<session_account> session_client::authenticate(std::string_view principal,
             "the session must be connected before signing in");
     }
 
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Signing in as '" << principal << "' on '"
         << options_.subject_prefix << "'";
 
@@ -390,7 +390,7 @@ result<session_account> session_client::authenticate(std::string_view principal,
              */
             const std::string message = answer.message.empty()
                 ? answer.error_message : answer.message;
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Sign-in refused for '" << principal << "' on '"
                 << options_.subject_prefix << "': "
                 << (message.empty() ? std::string{"no reason given"} : message)
@@ -455,7 +455,7 @@ result<session_account> session_client::authenticate(std::string_view principal,
             const std::string chosen = !answer.default_party_id.empty()
                 ? answer.default_party_id
                 : answer.available_parties.front().id;
-            BOOST_LOG_SEV(lg(), ores::logging::info)
+            ORES_LOG_SEV(lg(), ores::logging::info)
                 << "Session has no party; selecting '" << chosen << "'";
             if (auto selected = select_party(chosen); !selected)
                 return std::unexpected(selected.error());
@@ -479,12 +479,12 @@ result<session_account> session_client::authenticate(std::string_view principal,
                         get_my_parties_request::nats_subject,
                         get_my_parties_request{}, options_.request_timeout);
                 if (!parties) {
-                    BOOST_LOG_SEV(lg(), ores::logging::warn)
+                    ORES_LOG_SEV(lg(), ores::logging::warn)
                         << "The parties of this session's account could not be "
                            "decoded";
                 } else if (parties->result.outcome
                     != ores::utility::domain::outcome::ok) {
-                    BOOST_LOG_SEV(lg(), ores::logging::warn)
+                    ORES_LOG_SEV(lg(), ores::logging::warn)
                         << "The deployment refused the parties read: "
                         << parties->result.message;
                 } else if (account_.party_id.empty()
@@ -497,7 +497,7 @@ result<session_account> session_client::authenticate(std::string_view principal,
                     if (auto selected = select_party(
                             parties->parties.front().party_id);
                         !selected) {
-                        BOOST_LOG_SEV(lg(), ores::logging::warn)
+                        ORES_LOG_SEV(lg(), ores::logging::warn)
                             << "Could not select the only party of this "
                                "account: " << selected.error().message;
                     }
@@ -516,18 +516,18 @@ result<session_account> session_client::authenticate(std::string_view principal,
                     }
                 }
             } catch (const std::exception& e) {
-                BOOST_LOG_SEV(lg(), ores::logging::warn)
+                ORES_LOG_SEV(lg(), ores::logging::warn)
                     << "The parties of this session could not be read: "
                     << e.what();
             } catch (...) {
-                BOOST_LOG_SEV(lg(), ores::logging::warn)
+                ORES_LOG_SEV(lg(), ores::logging::warn)
                     << "The parties of this session could not be read";
             }
         }
 
         account_.parties = std::move(party_choices);
 
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Signed in as '" << account_.principal << "' on '"
             << options_.subject_prefix << "' as tenant '"
             << account_.tenant_name << "' (" << account_.tenant_id << ")"
@@ -536,12 +536,12 @@ result<session_account> session_client::authenticate(std::string_view principal,
                     : std::format(" in party '{}'", account_.party_name));
         return account_;
     } catch (const std::exception& e) {
-        BOOST_LOG_SEV(lg(), ores::logging::error)
+        ORES_LOG_SEV(lg(), ores::logging::error)
             << "Sign-in for '" << principal << "' failed in the transport: "
             << e.what();
         return transport_failure(e);
     } catch (...) {
-        BOOST_LOG_SEV(lg(), ores::logging::error)
+        ORES_LOG_SEV(lg(), ores::logging::error)
             << "Sign-in for '" << principal << "' failed for an unnamed reason";
         return transport_failure();
     }
@@ -1052,7 +1052,7 @@ session_client::market_series_observations(std::string_view uri,
                 .term = hedgr::session::market::series_term(
                     answer->coordinates[i])});
         }
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Read " << points.size() << " observations of '"
             << answer->provider_code << "' over " << answer->days
             << " day(s) for " << uri;
@@ -1149,7 +1149,7 @@ session_client::market_series_evolution(std::string_view series_id,
             }
             evolution.instants.push_back(std::move(instant));
         }
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Evolution of series '" << series_id << "': "
             << evolution.fields.size() << " axis field(s), "
             << evolution.nodes.size() << " nodes, "
@@ -1267,14 +1267,14 @@ result<void> session_client::choose_party(std::string_view party_id) {
 }
 
 result<void> session_client::select_party(std::string_view party_id) {
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Selecting party '" << party_id << "' on '"
         << options_.subject_prefix << "'";
     return choose_party<ores::iam::messaging::select_party_request>(party_id);
 }
 
 result<void> session_client::switch_party(std::string_view party_id) {
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Switching to party '" << party_id << "' on '"
         << options_.subject_prefix << "'";
     return choose_party<ores::iam::messaging::switch_party_request>(party_id);
@@ -1292,7 +1292,7 @@ result<void> session_client::logout() {
         return {};
     }
 
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Signing out of '" << options_.subject_prefix << "'";
 
     using ores::iam::messaging::logout_request;
@@ -1452,7 +1452,7 @@ result<void> session_client::resume(std::string_view token,
             "a session cannot resume with an empty token");
     }
 
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Resuming a session on '" << options_.subject_prefix
         << "' as '" << principal << "'";
 
@@ -1482,7 +1482,7 @@ result<deployment_read> session_client::deployment() const {
     using ores::iam::messaging::list_tenants_response;
     using ores::iam::messaging::tenants_filter;
 
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Reading the deployment on '" << options_.subject_prefix << "'";
 
     try {
@@ -1614,7 +1614,7 @@ result<deployment_read> session_client::deployment() const {
                 .status = row.status,
                 .type = row.type});
         }
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Deployment '" << options_.subject_prefix
             << "': " << read.tenant_total << " tenants (" << read.in_service
             << " in service, " << read.on_evaluation << " on evaluation, "
@@ -1622,12 +1622,12 @@ result<deployment_read> session_client::deployment() const {
             << " needing attention)";
         return read;
     } catch (const std::exception& e) {
-        BOOST_LOG_SEV(lg(), ores::logging::error)
+        ORES_LOG_SEV(lg(), ores::logging::error)
             << "Reading the deployment on '" << options_.subject_prefix
             << "' failed: " << e.what();
         return transport_failure(e);
     } catch (...) {
-        BOOST_LOG_SEV(lg(), ores::logging::error)
+        ORES_LOG_SEV(lg(), ores::logging::error)
             << "Reading the deployment on '" << options_.subject_prefix
             << "' failed for an unnamed reason";
         return transport_failure();
@@ -1677,7 +1677,7 @@ session_client::market_series(std::uint32_t page_size) const {
                     list_market_series_request::nats_subject, request,
                     options_.request_timeout);
             if (!answer) {
-                BOOST_LOG_SEV(lg(), ores::logging::warn)
+                ORES_LOG_SEV(lg(), ores::logging::warn)
                     << "The market series answer could not be decoded: "
                     << answer.error().what();
                 return fail(session_errc::protocol_error,
@@ -1703,16 +1703,16 @@ session_client::market_series(std::uint32_t page_size) const {
                     < std::tie(b.asset_class, b.label, b.provider_code);
             });
 
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Read " << rows.size() << " market series on '"
             << options_.subject_prefix << "'";
         return rows;
     } catch (const std::exception& e) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The market series read failed: " << e.what();
         return transport_failure(e);
     } catch (...) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The market series read failed for an unnamed reason";
         return transport_failure();
     }
@@ -1847,17 +1847,17 @@ result<hedgr::model::domain::fx_montage> session_client::fx_montage(
             montage.pairs.push_back(std::move(out));
         }
 
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Read an FX montage for " << montage.base_currency << " of "
             << montage.pairs.size() << " pairs on '"
             << options_.subject_prefix << "'";
         return montage;
     } catch (const std::exception& e) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The FX montage read failed: " << e.what();
         return transport_failure(e);
     } catch (...) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The FX montage read failed for an unnamed reason";
         return transport_failure();
     }
@@ -1949,17 +1949,17 @@ result<hedgr::model::domain::rate_ladder> session_client::rate_ladder(
             ladder.rungs.push_back(std::move(out));
         }
 
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Read a " << ladder.currency << " rate ladder of "
             << ladder.rungs.size() << " rungs from " << ladder.provider_count
             << " providers on '" << options_.subject_prefix << "'";
         return ladder;
     } catch (const std::exception& e) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The rate ladder read failed: " << e.what();
         return transport_failure(e);
     } catch (...) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The rate ladder read failed for an unnamed reason";
         return transport_failure();
     }
@@ -2013,7 +2013,7 @@ session_client::list_instruments(
             if (answer->instruments.empty() || offset >= answer->total)
                 break;
         }
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Read " << rows.size() << " market instruments on '"
             << options_.subject_prefix << "'"
             << (filter.query.empty()
@@ -2021,11 +2021,11 @@ session_client::list_instruments(
                     : std::format(" for query '{}'", filter.query));
         return rows;
     } catch (const std::exception& e) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The instrument read failed: " << e.what();
         return transport_failure(e);
     } catch (...) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The instrument read failed for an unnamed reason";
         return transport_failure();
     }
@@ -2077,16 +2077,16 @@ session_client::list_providers() const {
             if (answer->providers.empty() || rows.size() >= answer->total)
                 break;
         }
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Read " << rows.size() << " market providers on '"
             << options_.subject_prefix << "'";
         return rows;
     } catch (const std::exception& e) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The market provider read failed: " << e.what();
         return transport_failure(e);
     } catch (...) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The market provider read failed for an unnamed reason";
         return transport_failure();
     }
@@ -2139,16 +2139,16 @@ session_client::list_feeds() const {
             if (answer->feeds.empty() || rows.size() >= answer->total)
                 break;
         }
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Read " << rows.size() << " market feeds on '"
             << options_.subject_prefix << "'";
         return rows;
     } catch (const std::exception& e) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The market feed read failed: " << e.what();
         return transport_failure(e);
     } catch (...) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The market feed read failed for an unnamed reason";
         return transport_failure();
     }
@@ -2261,7 +2261,7 @@ session_client::market_series_ticks(std::string_view series_id,
             request_identity = std::move(*listed);
         }
         request.identity = std::move(request_identity);
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Tick read of series '" << series_id << "' names identity "
             << "asset '" << request.identity.asset << "' scope '"
             << request.identity.scope << "' instrument '"
@@ -2277,7 +2277,7 @@ session_client::market_series_ticks(std::string_view series_id,
             get_series_ticks_response>(client(),
             get_series_ticks_request::nats_subject, request, request_timeout);
         if (!reply) {
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "The tick answer for series '" << series_id
                 << "' could not be decoded (from_ns " << from_ns << ", to_ns "
                 << to_ns << ")";
@@ -2286,30 +2286,30 @@ session_client::market_series_ticks(std::string_view series_id,
         }
         auto read = series_read_from_ticks(*reply);
         if (!read) {
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "The tick read of series '" << series_id << "' (from_ns "
                 << from_ns << ", to_ns " << to_ns << ") failed: "
                 << read.error().message;
             return read;
         }
         if (read->coordinates > 1) {
-            BOOST_LOG_SEV(lg(), ores::logging::info)
+            ORES_LOG_SEV(lg(), ores::logging::info)
                 << "Series '" << series_id << "' has " << read->coordinates
                 << " coordinates; plotting the first, '" << read->coordinate
                 << "'";
         }
-        BOOST_LOG_SEV(lg(), ores::logging::debug)
+        ORES_LOG_SEV(lg(), ores::logging::debug)
             << "Read " << read->ticks << " ticks, " << read->points.size()
             << " of '" << read->coordinate << "', for series '" << series_id
             << "'";
         return read;
     } catch (const std::exception& e) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The tick read for series '" << series_id
             << "' failed: " << e.what();
         return transport_failure(e);
     } catch (...) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The tick read for series '" << series_id
             << "' failed for an unnamed reason";
         return transport_failure();
