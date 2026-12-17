@@ -1921,3 +1921,75 @@ TEST_CASE("live parties: which party a deployment publishes a surface for",
     }
     session.disconnect();
 }
+
+/**
+ * @brief Every blueprint offered to a party is one that party may read.
+ *
+ * The blueprint list answers every party's copy of each blueprint, and a read
+ * of another party's copy is refused. The browser offers a party only the
+ * blueprints that name it, so each of those must read: a grid, or the
+ * deployment's sentence that nothing is published yet, and never "belongs to
+ * another party".
+ *
+ *     HEDGR_LIVE_PRINCIPAL=tenant_admin@acme_corporation ... "[.live-party-surface-offer]"
+ */
+TEST_CASE("live parties: every surface offered to a party is its own",
+    "[.live-party-surface-offer]") {
+    const auto* url = std::getenv("HEDGR_LIVE_URL");
+    const auto* principal = std::getenv("HEDGR_LIVE_PRINCIPAL");
+    const auto* password = std::getenv("HEDGR_LIVE_PASSWORD");
+    REQUIRE(url != nullptr);
+    REQUIRE(principal != nullptr);
+    REQUIRE(password != nullptr);
+
+    session_options options;
+    options.nats_url = url;
+    if (const auto* prefix = std::getenv("HEDGR_LIVE_PREFIX"))
+        options.subject_prefix = prefix;
+    options.wire_format = "msgpack";
+    if (const auto* ca = std::getenv("HEDGR_LIVE_CA"))
+        options.tls_ca = ca;
+    if (const auto* cert = std::getenv("HEDGR_LIVE_CERT"))
+        options.tls_cert = cert;
+    if (const auto* key = std::getenv("HEDGR_LIVE_KEY"))
+        options.tls_key = key;
+    options.request_timeout = std::chrono::seconds{120};
+
+    session_client session(options);
+    REQUIRE(session.connect());
+    const auto signed_in = session.authenticate(principal, password);
+    REQUIRE(signed_in.has_value());
+    const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+
+    std::size_t offered_total = 0;
+    for (const auto& party : signed_in->parties) {
+        if (!session.switch_party(party.id))
+            continue;
+        const auto blueprints = session.fx_vol_surface_blueprints(200);
+        REQUIRE(blueprints.has_value());
+        std::size_t offered = 0;
+        std::size_t grids = 0;
+        for (const auto& blueprint : *blueprints) {
+            if (!blueprint.party_id.empty() && blueprint.party_id != party.id)
+                continue;
+            ++offered;
+            const auto surface
+                = session.published_fx_vol_surface(blueprint.id, now_ns);
+            if (surface) {
+                ++grids;
+                continue;
+            }
+            INFO(party.name << " " << blueprint.name << ": "
+                            << surface.error().detail);
+            CHECK(surface.error().detail.find("belongs to another party")
+                == std::string::npos);
+        }
+        offered_total += offered;
+        std::printf("  '%s': %zu of %zu blueprints offered, %zu read a grid\n",
+            party.name.c_str(), offered, blueprints->size(), grids);
+    }
+    CHECK(offered_total > 0);
+    session.disconnect();
+}

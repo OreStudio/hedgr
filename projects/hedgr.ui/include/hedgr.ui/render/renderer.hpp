@@ -446,6 +446,9 @@ struct window_ui_state final {
     std::string market_selected_surface_id;
     std::string market_selected_surface_label;
 
+    /** @brief The party the chosen surface was offered for; a switch clears it. */
+    std::string market_selected_surface_party;
+
     /**
      * @brief Why the instrument last double-clicked could not be opened.
      *

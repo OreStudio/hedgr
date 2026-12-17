@@ -274,9 +274,11 @@ void request_vol_surface_window(const render_input& input,
 
     if (instrument.kind == "surface") {
         const auto pair = currencies_of_instrument(instrument);
+        const auto party = input.sessions.party_id(session);
         for (const auto& surface : catalogue->surfaces) {
             if (surface.base_currency != pair.base
-                || surface.quote_currency != pair.quote)
+                || surface.quote_currency != pair.quote
+                || !domain::party_may_open(surface, party))
                 continue;
             ORES_LOG_SEV(lg(), ores::logging::info)
                 << "Surface instrument '" << instrument.name
@@ -289,7 +291,8 @@ void request_vol_surface_window(const render_input& input,
                                       "surfaces could not be read ({}).",
                 instrument.name, catalogue->surfaces_error));
         return refuse(std::format("'{}' cannot be opened: the deployment "
-                                  "publishes no volatility surface for {}/{}.",
+                                  "holds no volatility surface of {}/{} for "
+                                  "this party.",
             instrument.name, pair.base, pair.quote));
     }
 
@@ -674,9 +677,20 @@ void render_series_browser(hedgr::model::state::window_handle handle,
      * blueprint rather than as a series, and the catalogue does not yet report
      * one as an instrument, so the chooser is its own control. It is offered
      * whatever the facets say, because hiding a surface behind one would make
-     * it unfindable.
+     * it unfindable. Only the session party's blueprints are offered: the list
+     * holds every party's copy under the same name, and opening another
+     * party's is refused.
      */
-    if (catalogue != nullptr && !catalogue->surfaces.empty()) {
+    const auto offered = [&](const domain::surface_blueprint& surface) {
+        return domain::party_may_open(surface, session_party);
+    };
+    if (state.market_selected_surface_party != session_party) {
+        state.market_selected_surface_id.clear();
+        state.market_selected_surface_label.clear();
+        state.market_selected_surface_party = std::string{session_party};
+    }
+    if (catalogue != nullptr
+        && std::ranges::any_of(catalogue->surfaces, offered)) {
         ImGui::AlignTextToFramePadding();
         widget::caption("Surface",
             "A volatility surface the deployment publishes.");
@@ -687,6 +701,8 @@ void render_series_browser(hedgr::model::state::window_handle handle,
             : state.market_selected_surface_label.c_str();
         if (ImGui::BeginCombo("##surface", surface_preview)) {
             for (const auto& surface : catalogue->surfaces) {
+                if (!offered(surface))
+                    continue;
                 const bool chosen
                     = surface.id == state.market_selected_surface_id;
                 ImGui::PushID(surface.id.c_str());

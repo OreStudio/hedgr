@@ -258,7 +258,8 @@ void run_market_read(transport::session_link& link, const read_request& request,
                             .quote_currency = blueprint.quote_currency,
                             .smile_model = blueprint.smile_model,
                             .expiries = blueprint.expiries,
-                            .strikes = blueprint.strikes});
+                            .strikes = blueprint.strikes,
+                            .party_id = blueprint.party_id});
                 }
             } else {
                 answer.surface_blueprints_error

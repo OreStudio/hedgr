@@ -368,6 +368,9 @@ struct surface_blueprint final {
 
     /** @brief The output grid's strikes in the deployment's grammar. */
     std::string strikes;
+
+    /** @brief The party it belongs to, or empty when the answer names none. */
+    std::string party_id;
 };
 
 /**

@@ -946,7 +946,10 @@ session_client::fx_vol_surface_blueprints(std::uint32_t limit) const {
                     .quote_currency = blueprint.quote_currency_code,
                     .smile_model = blueprint.smile_model,
                     .expiries = blueprint.output_expiries,
-                    .strikes = blueprint.output_strikes});
+                    .strikes = blueprint.output_strikes,
+                    .party_id = blueprint.party_id.is_nil()
+                        ? std::string{}
+                        : boost::uuids::to_string(blueprint.party_id)});
             }
             offset += static_cast<std::uint32_t>(answer->blueprints.size());
             if (answer->blueprints.empty() || blueprints.size() >= answer->total)

@@ -17,6 +17,7 @@
  * Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
  *
  */
+#include "hedgr.model/domain/market.hpp"
 #include "hedgr.model/state/surface_table.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <string>
@@ -155,4 +156,22 @@ TEST_CASE("a surface grid follows the axes it shares", "[surfaces]") {
     CHECK(surfaces.size() == 0);
     CHECK(surfaces.axes() == 0);
     CHECK_FALSE(surfaces.find("i", "a", "blueprint-1").has_value());
+}
+
+TEST_CASE("a party is offered its own copy of a blueprint and no other's",
+    "[surface][party]") {
+    /*
+     * The deployment lists every party's copy of EURUSD_SSVI under one name,
+     * and refuses a read of any copy but the party's own.
+     */
+    using hedgr::model::domain::party_may_open;
+    using hedgr::model::domain::surface_blueprint;
+    const surface_blueprint mine{.id = "b-1", .name = "EURUSD_SSVI",
+        .party_id = "p-acme"};
+    const surface_blueprint theirs{.id = "b-2", .name = "EURUSD_SSVI",
+        .party_id = "p-other"};
+    const surface_blueprint unowned{.id = "b-3", .name = "EURUSD_SSVI"};
+    CHECK(party_may_open(mine, "p-acme"));
+    CHECK_FALSE(party_may_open(theirs, "p-acme"));
+    CHECK(party_may_open(unowned, "p-acme"));
 }

@@ -26,6 +26,7 @@
 #include <initializer_list>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hedgr::model::domain {
@@ -619,7 +620,27 @@ struct surface_blueprint final {
 
     /** @brief The output grid's strikes as the deployment spells them. */
     std::string strikes;
+
+    /**
+     * @brief The party the blueprint, and every surface published under it,
+     * belongs to.
+     *
+     * The list answers every party's blueprints, one copy per party under the
+     * same name, and a read of another party's copy is refused.
+     */
+    std::string party_id;
 };
+
+/**
+ * @brief Whether a session acting as @p party may open @p blueprint.
+ *
+ * A blueprint that names no party is offered: the deployment said nothing
+ * about whose it is, so the read is left to answer.
+ */
+[[nodiscard]] inline bool party_may_open(const surface_blueprint& blueprint,
+    std::string_view party) {
+    return blueprint.party_id.empty() || blueprint.party_id == party;
+}
 
 /** @brief The three resolutions a live series keeps. */
 enum class market_level : std::uint8_t {
