@@ -243,6 +243,9 @@ struct command final {
     /** @brief The blueprint a volatility surface is published under. */
     std::string blueprint_id;
 
+    /** @brief Whether that blueprint is an FX or an IR surface. */
+    domain::surface_kind surface_kind = domain::surface_kind::fx;
+
     /** @brief The currency a rate ladder is quoted in, for load_rate_ladder. */
     std::string currency;
 

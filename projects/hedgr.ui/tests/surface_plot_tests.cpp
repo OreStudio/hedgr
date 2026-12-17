@@ -22,6 +22,7 @@
 #include "hedgr.ui/render/surface_plot.hpp"
 #include <catch2/catch_all.hpp>
 #include <cstdint>
+#include <cmath>
 #include <limits>
 #include <string>
 #include <vector>
@@ -82,9 +83,9 @@ TEST_CASE("the surface plot flattens the grid into the coordinates a plot takes"
     CHECK(plot.high == 0.13);
 
     /* The axis ticks are the names the blueprint stated, in the grid's order. */
-    CHECK(plot.strike_text
+    CHECK(plot.x_text
         == std::vector<std::string>{"ATM", "25D", "10D"});
-    CHECK(plot.expiry_text == std::vector<std::string>{"1M", "2M"});
+    CHECK(plot.y_text == std::vector<std::string>{"1M", "2M"});
 }
 
 TEST_CASE("the surface plot is rebuilt only when the surface moved",
@@ -134,4 +135,62 @@ TEST_CASE("the surface plot's range ignores values that are not finite",
         *grid.row, grid.surfaces));
     CHECK(plot.low == 0.09);
     CHECK(plot.high == 0.11);
+}
+
+TEST_CASE("an IR cube is drawn expiry by term at one strike level",
+    "[surface][plot][ir]") {
+    /*
+     * Two expiries, two terms, three strike levels. A value encodes its own
+     * place: expiry in the hundreds, term in the tens, strike in the units.
+     */
+    state::surface_table surfaces;
+    const auto handle = surfaces.intern("i", "a", "bp-ir");
+    std::vector<double> values;
+    for (int e = 1; e <= 2; ++e)
+        for (int t = 1; t <= 2; ++t)
+            for (int s = 1; s <= 3; ++s)
+                values.push_back(e * 100 + t * 10 + s);
+    surfaces.apply_cube(handle, "USD-SWAPTION", "USD", "", 1,
+        {"1Y", "2Y"}, {"5Y", "10Y"}, {"-1", "ATM", "+1"}, values);
+    const auto* row = surfaces.get(handle);
+    REQUIRE(row != nullptr);
+    REQUIRE(row->complete());
+
+    render::surface_plot plot;
+    render::update_surface_plot(plot,
+        {.version = surfaces.version(handle), .strike_index = 1}, *row,
+        surfaces);
+    CHECK(std::string{plot.x_title} == "Term");
+    REQUIRE(plot.x_count == 2);
+    REQUIRE(plot.y_count == 2);
+    CHECK(plot.x_text == std::vector<std::string>{"5Y", "10Y"});
+    /* At ATM, the middle level: expiry 1 term 1, then term 2, then expiry 2. */
+    CHECK(plot.zs == std::vector<double>{112, 122, 212, 222});
+
+    /* Another strike level is another sheet of the same cube. */
+    CHECK(render::update_surface_plot(plot,
+        {.version = surfaces.version(handle), .strike_index = 2}, *row,
+        surfaces));
+    CHECK(plot.zs == std::vector<double>{113, 123, 213, 223});
+}
+
+TEST_CASE("an IR surface with one term is drawn strikes across, gaps kept",
+    "[surface][plot][ir]") {
+    /* A cap surface: one term, and a cell the deployment published no quote for. */
+    const auto gap = std::numeric_limits<double>::quiet_NaN();
+    state::surface_table surfaces;
+    const auto handle = surfaces.intern("i", "a", "bp-cap");
+    surfaces.apply_cube(handle, "USD-SOFR-CAP", "USD", "", 1, {"1Y", "2Y"},
+        {"1D"}, {"0.01", "0.02"}, {0.010, gap, 0.012, 0.013});
+    const auto* row = surfaces.get(handle);
+    REQUIRE(row != nullptr);
+
+    render::surface_plot plot;
+    render::update_surface_plot(plot, {.version = surfaces.version(handle)},
+        *row, surfaces);
+    CHECK(std::string{plot.x_title} == "Strike");
+    REQUIRE(plot.x_count == 2);
+    CHECK(std::isnan(plot.zs[1]));
+    CHECK(plot.low == 0.010);
+    CHECK(plot.high == 0.013);
 }

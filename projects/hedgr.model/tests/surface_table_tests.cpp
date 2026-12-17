@@ -175,3 +175,29 @@ TEST_CASE("a party is offered its own copy of a blueprint and no other's",
     CHECK_FALSE(party_may_open(theirs, "p-acme"));
     CHECK(party_may_open(unowned, "p-acme"));
 }
+
+TEST_CASE("an IR cube keeps each expiry's terms together when it reorders",
+    "[surface][ir]") {
+    /* The expiries arrive 2Y before 1Y; each block of terms moves whole. */
+    surface_table surfaces;
+    const auto handle = surfaces.intern("i", "a", "bp-ir");
+    surfaces.apply_cube(handle, "USD-SWAPTION", "USD", "", 1, {"2Y", "1Y"},
+        {"5Y", "10Y"}, {"ATM"}, {0.25, 0.210, 0.15, 0.110});
+    const auto* row = surfaces.get(handle);
+    REQUIRE(row != nullptr);
+    CHECK(row->terms == 2);
+    CHECK(row->layers() == 2);
+    CHECK(surfaces.axis(row->expiry_axis).pillars
+        == std::vector<std::string>{"1Y", "2Y"});
+    CHECK(surfaces.axis(row->term_axis).pillars
+        == std::vector<std::string>{"5Y", "10Y"});
+    CHECK(row->at(0, 0, 0) == 0.15);
+    CHECK(row->at(0, 1, 0) == 0.110);
+    CHECK(row->at(1, 0, 0) == 0.25);
+    CHECK(row->at(1, 1, 0) == 0.210);
+
+    /* A short answer is a shape with no grid, as for FX. */
+    surfaces.apply_cube(handle, "USD-SWAPTION", "USD", "", 1, {"1Y"},
+        {"5Y", "10Y"}, {"ATM"}, {0.15});
+    CHECK_FALSE(surfaces.get(handle)->complete());
+}

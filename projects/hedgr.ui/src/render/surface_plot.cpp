@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace hedgr::ui::render {
 
@@ -39,32 +40,43 @@ bool update_surface_plot(surface_plot& plot, const surface_plot_key& key,
     if (!row.complete())
         return true;
 
-    const auto columns = row.columns;
+    /*
+     * Which sheet of the grid is drawn. A surface with one block per expiry -
+     * every FX surface, and an IR cap surface - is drawn strikes across. An IR
+     * swaption surface is a cube, and a swaption desk reads it as expiry by
+     * term at one strike level, so its terms run across and the strike level
+     * is the key's.
+     */
+    const bool by_term = row.layers() > 1;
+    const auto strike = std::min(key.strike_index,
+        row.columns == 0 ? std::size_t{0} : row.columns - 1);
+    const auto columns = by_term ? row.layers() : row.columns;
     const auto rows = row.rows;
     plot.x_count = columns;
     plot.y_count = rows;
+    plot.x_title = by_term ? "Term" : "Strike";
+    plot.y_title = "Expiry";
 
     const auto vertices = columns * rows;
     plot.xs.resize(vertices);
     plot.ys.resize(vertices);
     plot.zs.resize(vertices);
+    auto low = std::numeric_limits<double>::max();
+    auto high = std::numeric_limits<double>::lowest();
     for (std::size_t at = 0; at < rows; ++at) {
         for (std::size_t column = 0; column < columns; ++column) {
             const auto vertex = at * columns + column;
+            const auto value = by_term ? row.at(at, column, strike)
+                                       : row.at(at, 0, column);
             plot.xs[vertex] = static_cast<double>(column);
             plot.ys[vertex] = static_cast<double>(at);
-            plot.zs[vertex] = row.at(at, column);
+            plot.zs[vertex] = value;
+            /* The colour scale spans the sheet, and only values it can draw. */
+            if (std::isfinite(value)) {
+                low = std::min(low, value);
+                high = std::max(high, value);
+            }
         }
-    }
-
-    /* The colour scale spans the grid, and only the values it can draw. */
-    auto low = std::numeric_limits<double>::max();
-    auto high = std::numeric_limits<double>::lowest();
-    for (const auto value : row.values) {
-        if (!std::isfinite(value))
-            continue;
-        low = std::min(low, value);
-        high = std::max(high, value);
     }
     if (low > high) {
         low = 0.0;
@@ -79,30 +91,30 @@ bool update_surface_plot(surface_plot& plot, const surface_plot_key& key,
      * blueprint called it. The text is copied because the plot library keeps
      * the pointers for as long as it draws, and a rebuild may replace the axis.
      */
-    const auto& strikes = surfaces.axis(row.strike_axis);
+    const auto& across = surfaces.axis(by_term ? row.term_axis : row.strike_axis);
     const auto& expiries = surfaces.axis(row.expiry_axis);
-    plot.strike_at.resize(columns);
-    plot.strike_text.resize(columns);
+    plot.x_at.resize(columns);
+    plot.x_text.resize(columns);
     for (std::size_t column = 0; column < columns; ++column) {
-        plot.strike_at[column] = static_cast<double>(column);
-        plot.strike_text[column] = column < strikes.pillars.size()
-            ? strikes.pillars[column]
+        plot.x_at[column] = static_cast<double>(column);
+        plot.x_text[column] = column < across.pillars.size()
+            ? across.pillars[column]
             : std::string{};
     }
-    plot.expiry_at.resize(rows);
-    plot.expiry_text.resize(rows);
+    plot.y_at.resize(rows);
+    plot.y_text.resize(rows);
     for (std::size_t at = 0; at < rows; ++at) {
-        plot.expiry_at[at] = static_cast<double>(at);
-        plot.expiry_text[at] = at < expiries.pillars.size()
+        plot.y_at[at] = static_cast<double>(at);
+        plot.y_text[at] = at < expiries.pillars.size()
             ? expiries.pillars[at]
             : std::string{};
     }
-    plot.strike_labels.resize(columns);
+    plot.x_labels.resize(columns);
     for (std::size_t column = 0; column < columns; ++column)
-        plot.strike_labels[column] = plot.strike_text[column].c_str();
-    plot.expiry_labels.resize(rows);
+        plot.x_labels[column] = plot.x_text[column].c_str();
+    plot.y_labels.resize(rows);
     for (std::size_t at = 0; at < rows; ++at)
-        plot.expiry_labels[at] = plot.expiry_text[at].c_str();
+        plot.y_labels[at] = plot.y_text[at].c_str();
     return true;
 }
 

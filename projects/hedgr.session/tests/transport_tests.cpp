@@ -1967,16 +1967,76 @@ TEST_CASE("live parties: every surface offered to a party is its own",
     for (const auto& party : signed_in->parties) {
         if (!session.switch_party(party.id))
             continue;
-        const auto blueprints = session.fx_vol_surface_blueprints(200);
+        auto blueprints = session.fx_vol_surface_blueprints(200);
         REQUIRE(blueprints.has_value());
+        const auto ir = session.ir_vol_surface_blueprints(200);
+        REQUIRE(ir.has_value());
+        blueprints->insert(blueprints->end(), ir->begin(), ir->end());
+
+        /*
+         * A catalogue row of a surface names the series behind it, and a
+         * blueprint names the series it publishes into: when they meet, the
+         * row opens that blueprint whatever the two are called.
+         */
+        if (const auto instruments = session.list_instruments(); instruments) {
+            std::size_t rows = 0;
+            std::size_t met = 0;
+            for (const auto& instrument : *instruments) {
+                if (instrument.kind != "surface")
+                    continue;
+                ++rows;
+                const auto meets = std::ranges::any_of(instrument.sources,
+                    [&](const auto& source) {
+                        return std::ranges::any_of(*blueprints,
+                            [&](const auto& blueprint) {
+                                return blueprint.series_id == source.series_id
+                                    && blueprint.party_id == party.id;
+                            });
+                    });
+                if (meets)
+                    ++met;
+                else
+                    std::printf("    surface row '%s' (%s) meets no blueprint "
+                                "of the party\n",
+                        instrument.name.c_str(),
+                        instrument.instrument_type.c_str());
+            }
+            std::printf("    %zu of %zu surface rows meet a blueprint by "
+                        "series\n",
+                met, rows);
+        }
         std::size_t offered = 0;
         std::size_t grids = 0;
         for (const auto& blueprint : *blueprints) {
             if (!blueprint.party_id.empty() && blueprint.party_id != party.id)
                 continue;
             ++offered;
-            const auto surface
-                = session.published_fx_vol_surface(blueprint.id, now_ns);
+            const bool is_ir
+                = blueprint.kind == hedgr::model::domain::surface_kind::ir;
+            const auto surface = is_ir
+                ? session.published_ir_vol_surface(blueprint.id, now_ns)
+                : session.published_fx_vol_surface(blueprint.id, now_ns);
+            if (surface && is_ir) {
+                ++grids;
+                const auto nan = std::ranges::count_if(surface->values,
+                    [](double v) { return std::isnan(v); });
+                std::printf("    IR %s ccy=%s type='%s' shift=%g model='%s': "
+                            "%zu expiries x %zu terms x %zu strikes '%s', "
+                            "%zu values, %td gaps\n",
+                    blueprint.name.c_str(), blueprint.base_currency.c_str(),
+                    blueprint.volatility_type.c_str(), blueprint.shift,
+                    surface->facts.model.c_str(), surface->expiries.size(),
+                    surface->terms.size(), surface->strikes.size(),
+                    blueprint.strikes.c_str(), surface->values.size(), nan);
+                /*
+                 * A cap surface is published as quoted, so a cell no quote
+                 * reached is absent from the answer and stays a gap here.
+                 */
+                CHECK(surface->values.size()
+                    == surface->expiries.size() * surface->terms.size()
+                        * surface->strikes.size());
+                continue;
+            }
             if (surface) {
                 if (grids++ == 0) {
                     const auto& facts = surface->facts;

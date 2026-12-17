@@ -78,6 +78,9 @@ struct surface_request final {
     std::string base_currency;
     std::string quote_currency;
 
+    /** @brief FX or IR, which decides the operation the read calls. */
+    model::domain::surface_kind kind = model::domain::surface_kind::fx;
+
     /**
      * @brief The instant to read the newest surface at or before, or zero for
      * the clock's now.

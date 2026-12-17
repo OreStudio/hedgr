@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -39,6 +40,7 @@
 #include "ores.iam.api/messaging/tenant_type_protocol.hpp"
 #include "ores.marketdata.api/messaging/market_series_protocol.hpp"
 #include "ores.marketdata.api/messaging/fx_vol_surface_operation_protocol.hpp"
+#include "ores.marketdata.api/messaging/ir_vol_surface_operation_protocol.hpp"
 #include "ores.marketdata.api/messaging/observation_read_operations_protocol.hpp"
 #include "ores.marketdata.api/messaging/published_curves_operations_protocol.hpp"
 #include "ores.marketdata.api/messaging/operations_protocol.hpp"
@@ -47,6 +49,7 @@
 #include "ores.refdata.api/messaging/crm_topology_config_protocol.hpp"
 #include "ores.refdata.api/messaging/currency_pair_convention_protocol.hpp"
 #include "ores.refdata.api/messaging/fx_vol_surface_blueprint_protocol.hpp"
+#include "ores.refdata.api/messaging/ir_vol_surface_blueprint_protocol.hpp"
 #include "ores.assets.api/messaging/image_protocol.hpp"
 #include "ores.refdata.api/messaging/currency_protocol.hpp"
 #include "ores.nats/domain/wire_codec.hpp"
@@ -949,7 +952,9 @@ session_client::fx_vol_surface_blueprints(std::uint32_t limit) const {
                     .strikes = blueprint.output_strikes,
                     .party_id = blueprint.party_id.is_nil()
                         ? std::string{}
-                        : boost::uuids::to_string(blueprint.party_id)});
+                        : boost::uuids::to_string(blueprint.party_id),
+                    .series_id = boost::uuids::to_string(
+                        blueprint.output_series_id)});
             }
             offset += static_cast<std::uint32_t>(answer->blueprints.size());
             if (answer->blueprints.empty() || blueprints.size() >= answer->total)
@@ -1013,6 +1018,151 @@ result<surface_grid> session_client::published_fx_vol_surface(
         grid.values.reserve(answer->grid.points.size());
         for (const auto& point : answer->grid.points)
             grid.values.push_back(point.volatility);
+        return grid;
+    } catch (const std::exception& e) {
+        return transport_failure(e);
+    } catch (...) {
+        return transport_failure();
+    }
+}
+
+result<std::vector<surface_blueprint>>
+session_client::ir_vol_surface_blueprints(std::uint32_t limit) const {
+    if (!is_connected() || !is_authenticated())
+        return fail(session_errc::not_authenticated,
+            "a surface read needs a signed-in session");
+
+    using ores::refdata::messaging::list_ir_vol_surface_blueprints_request;
+    using ores::refdata::messaging::list_ir_vol_surface_blueprints_response;
+    try {
+        std::vector<surface_blueprint> blueprints;
+        std::uint32_t offset = 0;
+        for (;;) {
+            list_ir_vol_surface_blueprints_request request;
+            request.offset = offset;
+            request.limit = limit;
+            const auto answer =
+                ores::nats::service::authenticated_request_and_decode<
+                    list_ir_vol_surface_blueprints_response>(client(),
+                    list_ir_vol_surface_blueprints_request::nats_subject,
+                    request, options_.request_timeout);
+            if (!answer)
+                return fail(session_errc::protocol_error,
+                    std::format("the IR surface blueprint answer could not be "
+                                "decoded: {}",
+                        answer.error().what()));
+            if (answer->result.outcome != ores::utility::domain::outcome::ok)
+                return fail(session_errc::read_refused,
+                    answer->result.message.empty()
+                        ? std::string("the deployment refused the IR surfaces")
+                        : answer->result.message);
+            for (const auto& blueprint : answer->blueprints) {
+                blueprints.push_back(surface_blueprint{
+                    .id = boost::uuids::to_string(blueprint.id),
+                    .name = blueprint.name,
+                    .base_currency = blueprint.currency_code,
+                    .smile_model = blueprint.smile_model,
+                    .expiries = blueprint.output_expiries,
+                    .strikes = blueprint.output_strike_levels,
+                    .party_id = blueprint.party_id.is_nil()
+                        ? std::string{}
+                        : boost::uuids::to_string(blueprint.party_id),
+                    .kind = hedgr::model::domain::surface_kind::ir,
+                    .terms = blueprint.output_terms,
+                    .volatility_type = blueprint.volatility_type,
+                    .shift = blueprint.shift,
+                    .series_id = boost::uuids::to_string(
+                        blueprint.output_series_id)});
+            }
+            offset += static_cast<std::uint32_t>(answer->blueprints.size());
+            if (answer->blueprints.empty() || blueprints.size() >= answer->total)
+                break;
+        }
+        return blueprints;
+    } catch (const std::exception& e) {
+        return transport_failure(e);
+    } catch (...) {
+        return transport_failure();
+    }
+}
+
+result<surface_grid> session_client::published_ir_vol_surface(
+    std::string_view blueprint_id, std::int64_t as_of_ns) const {
+    if (!is_connected() || !is_authenticated())
+        return fail(session_errc::not_authenticated,
+            "a surface read needs a signed-in session");
+
+    using ores::marketdata::messaging::get_published_ir_vol_surface_request;
+    using ores::marketdata::messaging::get_published_ir_vol_surface_response;
+    try {
+        get_published_ir_vol_surface_request request;
+        request.blueprint_id = std::string{blueprint_id};
+        request.as_of = std::chrono::system_clock::time_point{
+            std::chrono::nanoseconds{as_of_ns}};
+        const auto answer =
+            ores::nats::service::authenticated_request_and_decode<
+                get_published_ir_vol_surface_response>(client(),
+                get_published_ir_vol_surface_request::nats_subject, request,
+                options_.request_timeout);
+        if (!answer)
+            return fail(session_errc::protocol_error,
+                std::format("the IR surface answer could not be decoded: {}",
+                    answer.error().what()));
+        if (!answer->success)
+            return fail(session_errc::read_refused,
+                answer->message.empty()
+                    ? "the deployment refused the IR surface"
+                    : answer->message);
+
+        surface_grid grid;
+        grid.blueprint_id = std::string{blueprint_id};
+        grid.name = answer->blueprint_name;
+        grid.as_of_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            answer->as_of.time_since_epoch())
+                            .count();
+        grid.publish_id = answer->publish_request_id;
+        grid.facts = hedgr::model::domain::surface_facts{
+            .model = answer->model,
+            .published_at_ns = answer->published_at
+                ? std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      answer->published_at->time_since_epoch())
+                      .count()
+                : 0,
+            .published_by = answer->published_by};
+        grid.expiries = answer->expiries;
+        grid.terms = answer->terms;
+        grid.strikes = answer->strike_levels;
+
+        /*
+         * Each point names its own expiry, term and strike level, so it is
+         * placed by those names rather than by its position in the answer. A
+         * cell no point names stays NaN, which the plot leaves out.
+         */
+        const auto index_of = [](const std::vector<std::string>& axis,
+                                  const std::string& name) {
+            const auto found = std::ranges::find(axis, name);
+            return static_cast<std::size_t>(found - axis.begin());
+        };
+        const auto terms = grid.terms.size();
+        const auto strikes = grid.strikes.size();
+        grid.values.assign(grid.expiries.size() * terms * strikes,
+            std::numeric_limits<double>::quiet_NaN());
+        for (const auto& point : answer->points) {
+            const auto e = index_of(grid.expiries, point.expiry);
+            const auto t = index_of(grid.terms, point.term);
+            const auto s = index_of(grid.strikes, point.strike_level);
+            if (e < grid.expiries.size() && t < terms && s < strikes)
+                grid.values[(e * terms + t) * strikes + s] = point.volatility;
+            else
+                ORES_LOG_SEV(lg(), ores::logging::warn)
+                    << "IR surface '" << grid.name << "' holds a point at "
+                    << point.expiry << "/" << point.term << "/"
+                    << point.strike_level << " its axes do not name";
+        }
+        ORES_LOG_SEV(lg(), ores::logging::debug)
+            << "IR surface '" << grid.name << "': " << answer->points.size()
+            << " points for " << grid.expiries.size() << " expiries by "
+            << terms << " terms by " << strikes << " strike levels";
         return grid;
     } catch (const std::exception& e) {
         return transport_failure(e);

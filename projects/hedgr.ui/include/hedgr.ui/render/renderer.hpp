@@ -409,6 +409,12 @@ struct window_ui_state final {
     surface_plot surface_view;
 
     /**
+     * @brief The strike level an IR swaption surface's sheet is drawn at,
+     * as its name; empty draws ATM, or the middle level when none is ATM.
+     */
+    std::string surface_strike_level;
+
+    /**
      * @brief The span, in nanoseconds, the chart last asked history for.
      *
      * Negative until the chart asks. The ask is a command, sent when the span

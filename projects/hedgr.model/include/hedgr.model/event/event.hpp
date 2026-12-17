@@ -405,6 +405,9 @@ struct event final {
     std::vector<double> surface_values;
     domain::surface_facts surface_facts;
 
+    /** @brief An IR surface's swap terms, between expiry and strike; FX none. */
+    std::vector<std::string> surface_terms;
+
     /**
      * @brief One currency's rate ladder, for @c rate_ladder.
      *

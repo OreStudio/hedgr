@@ -484,7 +484,8 @@ void read_service::start_vol_surface_read(
                          .blueprint_id = surface->blueprint_id,
                          .label = surface->label,
                          .base_currency = surface->base_currency,
-                         .quote_currency = surface->quote_currency}))
+                         .quote_currency = surface->quote_currency,
+                         .kind = surface->kind}))
         return;
     surfaces_.begin(surfaces_.intern(read->instance_id, read->account_id,
         surface->blueprint_id));
@@ -508,7 +509,8 @@ void read_service::load_vol_surface(const model::command::command& cmd) {
                          .blueprint_id = cmd.blueprint_id,
                          .label = cmd.curve_label,
                          .base_currency = cmd.base_currency,
-                         .quote_currency = cmd.quote_currency}))
+                         .quote_currency = cmd.quote_currency,
+                         .kind = cmd.surface_kind}))
         return;
     surfaces_.begin(surfaces_.intern(cmd.instance_id, cmd.account_id,
         cmd.blueprint_id));
@@ -734,9 +736,10 @@ bool read_service::apply(const model::event::event& ev) {
         const auto handle = surfaces_.intern(ev.instance_id, ev.account_id,
             ev.blueprint_id);
         if (ev.message.empty()) {
-            surfaces_.apply(handle, ev.curve_label, ev.base_currency,
+            surfaces_.apply_cube(handle, ev.curve_label, ev.base_currency,
                 ev.quote_currency, ev.surface_as_of_ns, ev.surface_expiries,
-                ev.surface_strikes, ev.surface_values, ev.surface_facts);
+                ev.surface_terms, ev.surface_strikes, ev.surface_values,
+                ev.surface_facts);
         } else {
             surfaces_.fail(handle, ev.message);
         }

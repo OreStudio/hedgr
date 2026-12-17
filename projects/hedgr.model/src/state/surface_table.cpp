@@ -19,6 +19,8 @@
  */
 #include "hedgr.model/state/surface_table.hpp"
 
+#include <algorithm>
+#include <cstddef>
 #include <format>
 #include <utility>
 
@@ -135,6 +137,16 @@ void surface_table::apply(surface_handle h, std::string label,
     std::int64_t as_of_ns, std::vector<std::string> expiries,
     std::vector<std::string> strikes, std::vector<double> values,
     domain::surface_facts facts) {
+    apply_cube(h, std::move(label), std::move(base_currency),
+        std::move(quote_currency), as_of_ns, std::move(expiries), {},
+        std::move(strikes), std::move(values), std::move(facts));
+}
+
+void surface_table::apply_cube(surface_handle h, std::string label,
+    std::string base_currency, std::string quote_currency,
+    std::int64_t as_of_ns, std::vector<std::string> expiries,
+    std::vector<std::string> terms, std::vector<std::string> strikes,
+    std::vector<double> values, domain::surface_facts facts) {
     auto* row = get(h);
     if (row == nullptr)
         return;
@@ -144,7 +156,9 @@ void surface_table::apply(surface_handle h, std::string label,
      * permuted with them, exactly as a curve's pillars are. The strikes keep
      * the deployment's own order: they name moneyness rather than a quantity a
      * reader would sort - a delta ladder runs put to call, and sorting its
-     * names alphabetically would draw the smile inside out.
+     * names alphabetically would draw the smile inside out. An expiry's block
+     * holds all its terms, so a block moves whole; the terms keep the order
+     * the deployment answered them in, shortest first.
      */
     const auto order = curve_table::pillar_order(expiries);
     std::vector<std::string> ordered_expiries;
@@ -154,14 +168,16 @@ void surface_table::apply(surface_handle h, std::string label,
 
     const auto rows = ordered_expiries.size();
     const auto columns = strikes.size();
+    const auto layers = terms.empty() ? std::size_t{1} : terms.size();
+    const auto block = layers * columns;
     std::vector<double> permuted;
-    if (values.size() == rows * columns) {
+    if (values.size() == rows * block) {
         permuted.resize(values.size());
-        for (std::size_t column = 0; column < columns; ++column) {
-            for (std::size_t at = 0; at < rows; ++at) {
-                permuted[at * columns + column]
-                    = values[order[at] * columns + column];
-            }
+        for (std::size_t at = 0; at < rows; ++at) {
+            std::copy_n(values.begin()
+                    + static_cast<std::ptrdiff_t>(order[at] * block),
+                block,
+                permuted.begin() + static_cast<std::ptrdiff_t>(at * block));
         }
     }
 
@@ -171,6 +187,8 @@ void surface_table::apply(surface_handle h, std::string label,
     row->as_of_ns = as_of_ns;
     row->expiry_axis = intern_axis(ordered_expiries);
     row->strike_axis = intern_axis(strikes);
+    row->terms = terms.size();
+    row->term_axis = terms.empty() ? 0 : intern_axis(terms);
     row->rows = rows;
     row->columns = columns;
     row->values = std::move(permuted);

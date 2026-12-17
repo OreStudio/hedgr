@@ -560,3 +560,26 @@ TEST_CASE("a refused feed read is not asked again until its backoff ends",
     CHECK(link.feed_reads == 1);
     CHECK_FALSE(stream.subscribed());
 }
+
+TEST_CASE("an IR surface is read through its own operation, as a cube",
+    "[link][market][surface]") {
+    fake_link link;
+    link.ir_surface.name = "USD-SWAPTION";
+    link.ir_surface.expiries = {"1Y", "2Y"};
+    link.ir_surface.terms = {"5Y", "10Y"};
+    link.ir_surface.strikes = {"-1", "ATM", "+1"};
+    link.ir_surface.values.assign(2 * 2 * 3, 0.008);
+    link.surface_error = session::session_error{
+        .code = session::session_errc::read_refused,
+        .message = "an IR blueprint is not an FX surface"};
+    const auto request = worker::surface_request{.blueprint_id = "bp-ir",
+        .label = "USD-SWAPTION", .base_currency = "USD",
+        .kind = model::domain::surface_kind::ir};
+    auto fact = worker::read_event(request,
+        model::domain::session_key{"market-i", "a"}, {});
+    worker::run_surface_read(link, request, fact);
+    CHECK(link.ir_surface_reads == 1);
+    CHECK(fact.message.empty());
+    CHECK(fact.surface_terms == std::vector<std::string>{"5Y", "10Y"});
+    CHECK(fact.surface_values.size() == 12);
+}

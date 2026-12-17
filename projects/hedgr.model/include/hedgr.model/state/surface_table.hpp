@@ -46,13 +46,18 @@ enum class surface_state : std::uint8_t {
 };
 
 /**
- * @brief One published FX volatility surface: two category axes and a grid.
+ * @brief One published volatility surface: category axes and a grid.
  *
  * The same shape a curve has, with a second axis instead of a second instant:
  * the expiries name the rows, the strikes name the columns, and the values are
  * one flat block with a row per expiry. Both axes are the curve's own
  * @c curve_axis, because an axis is an ordered set of names and positions
  * whether it runs along the bottom of a plot or into it.
+ *
+ * An IR (swaption) surface has a third axis, the swap term, between the two:
+ * each expiry holds one block per term and each block a value per strike
+ * level. An FX surface has no term axis, @c terms is zero, and its blocks are
+ * one per expiry.
  *
  * A strike is not a number a reader would scale to: a deployment names its
  * columns by moneyness, `DEL/Spot/Put/25` and `ATM` among them. So the columns
@@ -78,14 +83,23 @@ struct surface_row final {
     /** @brief Which shared axis the strikes use. */
     std::size_t strike_axis = 0;
 
-    /** @brief How many rows and columns the grid has. */
+    /** @brief Which shared axis the terms use, when @c terms is not zero. */
+    std::size_t term_axis = 0;
+
+    /** @brief How many rows (expiries) and columns (strikes) the grid has. */
     std::size_t rows = 0;
     std::size_t columns = 0;
+
+    /** @brief How many swap terms an IR surface has; zero for FX. */
+    std::size_t terms = 0;
 
     /** @brief When the surface was published, epoch nanoseconds. */
     std::int64_t as_of_ns = 0;
 
-    /** @brief @c rows * @c columns volatilities, row-major. */
+    /**
+     * @brief @c rows * @c layers() * @c columns volatilities: expiry by
+     * expiry, each expiry's terms in order, each term's strikes in order.
+     */
     std::vector<double> values;
 
     /** @brief What the read stated about the numbers and their publish. */
@@ -96,14 +110,28 @@ struct surface_row final {
     /** @brief Bumped by every write, so a plot rebuilds only when it moved. */
     std::uint64_t version = 0;
 
+    /** @brief The blocks per expiry: the terms, or one for an FX surface. */
+    [[nodiscard]] std::size_t layers() const noexcept {
+        return terms == 0 ? 1 : terms;
+    }
+
     /** @brief Whether the grid holds as many values as its shape says. */
     [[nodiscard]] bool complete() const noexcept {
-        return rows > 0 && columns > 0 && values.size() == rows * columns;
+        return rows > 0 && columns > 0
+            && values.size() == rows * layers() * columns;
     }
 
     /** @brief The volatility at one cell, or zero outside the grid. */
+    [[nodiscard]] double at(std::size_t row, std::size_t term,
+        std::size_t column) const noexcept {
+        return complete() && row < rows && term < layers() && column < columns
+            ? values[(row * layers() + term) * columns + column]
+            : 0.0;
+    }
+
+    /** @brief The volatility at one cell of the first (FX: only) term. */
     [[nodiscard]] double at(std::size_t row, std::size_t column) const noexcept {
-        return complete() ? values[row * columns + column] : 0.0;
+        return at(row, 0, column);
     }
 };
 
@@ -152,6 +180,20 @@ public:
     void apply(surface_handle h, std::string label, std::string base_currency,
         std::string quote_currency, std::int64_t as_of_ns,
         std::vector<std::string> expiries, std::vector<std::string> strikes,
+        std::vector<double> values, domain::surface_facts facts = {});
+
+    /**
+     * @brief Stores one read's answer of an IR surface.
+     *
+     * @param terms the swap terms between the expiries and the strikes; empty
+     * stores the two-axis shape @c apply stores.
+     * @param values expiry by expiry, each expiry's terms in order and each
+     * term's strike levels in order.
+     */
+    void apply_cube(surface_handle h, std::string label,
+        std::string base_currency, std::string quote_currency,
+        std::int64_t as_of_ns, std::vector<std::string> expiries,
+        std::vector<std::string> terms, std::vector<std::string> strikes,
         std::vector<double> values, domain::surface_facts facts = {});
 
     /** @brief Records a failed read and keeps whatever was held before. */

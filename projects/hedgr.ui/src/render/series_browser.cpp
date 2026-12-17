@@ -235,6 +235,7 @@ void request_vol_surface_window(const render_input& input,
     request.series_id = surface.id;
     request.series_label = surface.name;
     request.blueprint_id = surface.id;
+    request.surface_kind = surface.kind;
     request.curve_label = surface.name;
     request.base_currency = surface.base_currency;
     request.quote_currency = surface.quote_currency;
@@ -272,13 +273,23 @@ void request_vol_surface_window(const render_input& input,
                       "loaded yet. Wait for the list to finish reading and "
                       "try again.");
 
+    /*
+     * A surface row names the series behind it, and a blueprint names the
+     * series every publish of it is written into, so the two meet on that id
+     * for FX and IR alike. The names do not meet: a row called "USD swaption
+     * SURFACE-USD" is the blueprint USD-SWAPTION.
+     */
     if (instrument.kind == "surface") {
-        const auto pair = currencies_of_instrument(instrument);
         const auto party = input.sessions.party_id(session);
         for (const auto& surface : catalogue->surfaces) {
-            if (surface.base_currency != pair.base
-                || surface.quote_currency != pair.quote
+            if (surface.series_id.empty()
                 || !domain::party_may_open(surface, party))
+                continue;
+            const bool meets = std::ranges::any_of(instrument.sources,
+                [&](const auto& source) {
+                    return source.series_id == surface.series_id;
+                });
+            if (!meets)
                 continue;
             ORES_LOG_SEV(lg(), ores::logging::info)
                 << "Surface instrument '" << instrument.name
@@ -290,10 +301,10 @@ void request_vol_surface_window(const render_input& input,
             return refuse(std::format("'{}' cannot be opened: the volatility "
                                       "surfaces could not be read ({}).",
                 instrument.name, catalogue->surfaces_error));
-        return refuse(std::format("'{}' cannot be opened: the deployment "
-                                  "holds no volatility surface of {}/{} for "
-                                  "this party.",
-            instrument.name, pair.base, pair.quote));
+        return refuse(std::format("'{}' cannot be opened: no volatility "
+                                  "surface blueprint of this party publishes "
+                                  "the series behind it.",
+            instrument.name));
     }
 
     const auto* source = opening_source(instrument);
@@ -713,8 +724,13 @@ void render_series_browser(hedgr::model::state::window_handle handle,
                 }
                 if (chosen)
                     ImGui::SetItemDefaultFocus();
-                if (!surface.smile_model.empty())
-                    ImGui::SetItemTooltip("%s/%s \u00b7 %s model",
+                if (surface.kind == domain::surface_kind::ir)
+                    ImGui::SetItemTooltip("IR \u00b7 %s \u00b7 %s \u00b7 %s model",
+                        surface.base_currency.c_str(),
+                        surface.volatility_type.c_str(),
+                        surface.smile_model.c_str());
+                else
+                    ImGui::SetItemTooltip("FX \u00b7 %s/%s \u00b7 %s model",
                         surface.base_currency.c_str(),
                         surface.quote_currency.c_str(),
                         surface.smile_model.c_str());

@@ -71,15 +71,15 @@ void draw_surface(surface_plot& plot, const surface_plot_key& key,
 
     if (ImPlot3D::BeginPlot("##surface", size,
             ImPlot3DFlags_NoTitle | ImPlot3DFlags_NoLegend)) {
-        ImPlot3D::SetupAxis(ImAxis3D_X, "Strike");
-        ImPlot3D::SetupAxis(ImAxis3D_Y, "Expiry");
+        ImPlot3D::SetupAxis(ImAxis3D_X, plot.x_title);
+        ImPlot3D::SetupAxis(ImAxis3D_Y, plot.y_title);
         ImPlot3D::SetupAxis(ImAxis3D_Z, "Volatility");
-        ImPlot3D::SetupAxisTicks(ImAxis3D_X, plot.strike_at.data(),
-            static_cast<int>(plot.strike_at.size()),
-            plot.strike_labels.data());
-        ImPlot3D::SetupAxisTicks(ImAxis3D_Y, plot.expiry_at.data(),
-            static_cast<int>(plot.expiry_at.size()),
-            plot.expiry_labels.data());
+        ImPlot3D::SetupAxisTicks(ImAxis3D_X, plot.x_at.data(),
+            static_cast<int>(plot.x_at.size()),
+            plot.x_labels.data());
+        ImPlot3D::SetupAxisTicks(ImAxis3D_Y, plot.y_at.data(),
+            static_cast<int>(plot.y_at.size()),
+            plot.y_labels.data());
         ImPlot3D::PushColormap(ImPlot3DColormap_Viridis);
         ImPlot3D::PlotSurface("Volatility", plot.xs.data(), plot.ys.data(),
             plot.zs.data(), static_cast<int>(plot.x_count),
@@ -87,6 +87,41 @@ void draw_surface(surface_plot& plot, const surface_plot_key& key,
         ImPlot3D::PopColormap();
         ImPlot3D::EndPlot();
     }
+}
+
+/**
+ * @brief Which strike level an IR cube's sheet is drawn at.
+ *
+ * The one chosen, while the surface still has it; otherwise ATM, which is
+ * where a swaption desk reads the expiry by term grid; otherwise the middle
+ * level.
+ */
+[[nodiscard]] std::size_t strike_level_index(const std::string& chosen,
+    const model::state::curve_axis& strikes) {
+    const auto& names = strikes.pillars;
+    if (const auto found = std::ranges::find(names, chosen);
+        !chosen.empty() && found != names.end())
+        return static_cast<std::size_t>(found - names.begin());
+    if (const auto atm = std::ranges::find(names, std::string{"ATM"});
+        atm != names.end())
+        return static_cast<std::size_t>(atm - names.begin());
+    return names.empty() ? 0 : names.size() / 2;
+}
+
+/**
+ * @brief The blueprint a window shows, from the session's catalogue, for the
+ * facts only the blueprint states (an IR surface's volatility type and shift).
+ */
+[[nodiscard]] const model::domain::surface_blueprint* blueprint_of(
+    const render_input& input, model::state::session_handle session,
+    std::string_view blueprint_id) {
+    const auto* catalogue = input.market.catalogue(
+        input.sessions.instance_id(session), input.sessions.account_id(session));
+    if (catalogue == nullptr)
+        return nullptr;
+    const auto found = std::ranges::find_if(catalogue->surfaces,
+        [&](const auto& blueprint) { return blueprint.id == blueprint_id; });
+    return found != catalogue->surfaces.end() ? &*found : nullptr;
 }
 
 /**
@@ -196,18 +231,71 @@ void render_vol_surface(window_handle handle, const render_input& input,
     widget::value_pill(window->label);
     if (!window->blueprint_id.empty())
         ImGui::SetItemTooltip("%s", window->blueprint_id.c_str());
-    if (!window->base_currency.empty()) {
-        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 2.0f);
+    const float gap = ImGui::GetStyle().ItemSpacing.x * 2.0f;
+    const bool is_ir = window->kind == model::domain::surface_kind::ir;
+    if (is_ir) {
+        if (!window->base_currency.empty()) {
+            ImGui::SameLine(0.0f, gap);
+            widget::caption("Currency", "The currency the surface is on.");
+            ImGui::SameLine();
+            ImGui::TextUnformatted(window->base_currency.c_str());
+        }
+        if (const auto* blueprint
+            = blueprint_of(input, *session, window->blueprint_id);
+            blueprint != nullptr && !blueprint->volatility_type.empty()) {
+            ImGui::SameLine(0.0f, gap);
+            widget::caption("Volatility",
+                "Normal (nvol) or lognormal, and the shift a shifted "
+                "lognormal is quoted with.");
+            ImGui::SameLine();
+            if (blueprint->shift != 0.0)
+                ImGui::Text("%s, shift %g", blueprint->volatility_type.c_str(),
+                    blueprint->shift);
+            else
+                ImGui::TextUnformatted(blueprint->volatility_type.c_str());
+        }
+    } else if (!window->base_currency.empty()) {
+        ImGui::SameLine(0.0f, gap);
         widget::caption("Pair", "The currencies the surface is quoted on.");
         ImGui::SameLine();
         ImGui::Text("%s/%s", window->base_currency.c_str(),
             window->quote_currency.c_str());
     }
     if (has_grid) {
-        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 2.0f);
-        widget::caption("Grid", "Expiries by strikes.");
+        ImGui::SameLine(0.0f, gap);
+        if (row->terms > 0) {
+            widget::caption("Grid", "Expiries by swap terms by strikes.");
+            ImGui::SameLine();
+            ImGui::Text("%zu by %zu by %zu", row->rows, row->terms,
+                row->columns);
+        } else {
+            widget::caption("Grid", "Expiries by strikes.");
+            ImGui::SameLine();
+            ImGui::Text("%zu by %zu", row->rows, row->columns);
+        }
+    }
+
+    /*
+     * A swaption cube is drawn one strike level at a time, so the level is
+     * chosen here, in the header, where the grid's shape is stated.
+     */
+    std::size_t strike_index = 0;
+    if (has_grid && row->layers() > 1) {
+        const auto& strikes = input.surfaces.axis(row->strike_axis);
+        strike_index = strike_level_index(state.surface_strike_level, strikes);
+        ImGui::SameLine(0.0f, gap);
+        widget::caption("Strike",
+            "The strike level whose expiry by term sheet is drawn.");
         ImGui::SameLine();
-        ImGui::Text("%zu by %zu", row->rows, row->columns);
+        ImGui::SetNextItemWidth(90.0f);
+        if (ImGui::BeginCombo("##strike-level",
+                strikes.labels[strike_index])) {
+            for (std::size_t at = 0; at < strikes.pillars.size(); ++at) {
+                if (ImGui::Selectable(strikes.labels[at], at == strike_index))
+                    state.surface_strike_level = strikes.pillars[at];
+            }
+            ImGui::EndCombo();
+        }
     }
     ImGui::SameLine();
     /*
@@ -234,7 +322,8 @@ void render_vol_surface(window_handle handle, const render_input& input,
         } else {
             draw_surface(state.surface_view,
                 surface_plot_key{.version = found ? input.surfaces.version(*found) : 0,
-                    .as_of_ns = row->as_of_ns},
+                    .as_of_ns = row->as_of_ns,
+                    .strike_index = strike_index},
                 *row, input.surfaces, ImGui::GetContentRegionAvail());
         }
     }

@@ -20,6 +20,7 @@
 #ifndef HEDGR_MODEL_DOMAIN_MARKET_HPP
 #define HEDGR_MODEL_DOMAIN_MARKET_HPP
 
+#include "hedgr.model/domain/surface_kind.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -629,6 +630,27 @@ struct surface_blueprint final {
      * same name, and a read of another party's copy is refused.
      */
     std::string party_id;
+
+    /**
+     * @brief FX or IR. An IR blueprint names its currency as
+     * @c base_currency and no quote, and its strikes are strike levels.
+     */
+    surface_kind kind = surface_kind::fx;
+
+    /** @brief An IR blueprint's swap terms as tenor codes, comma separated. */
+    std::string terms;
+
+    /** @brief An IR blueprint's volatility type, such as normal. */
+    std::string volatility_type;
+
+    /** @brief An IR blueprint's shift, for a shifted lognormal volatility. */
+    double shift = 0.0;
+
+    /**
+     * @brief The series every publish of the blueprint is written into, which
+     * is the series a catalogue row of the surface names as its source.
+     */
+    std::string series_id;
 };
 
 /**

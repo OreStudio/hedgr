@@ -21,6 +21,7 @@
 #define HEDGR_MODEL_DOMAIN_WINDOW_HPP
 
 #include "hedgr.model/domain/session.hpp"
+#include "hedgr.model/domain/surface_kind.hpp"
 #include "hedgr.model/export.hpp"
 #include <chrono>
 #include <cstddef>
@@ -180,9 +181,15 @@ struct vol_surface_state final {
     /** @brief The blueprint the surface is published under. */
     std::string blueprint_id;
 
-    /** @brief The pair's base and quote currencies. */
+    /**
+     * @brief The pair's base and quote currencies; an IR surface names its
+     * currency as the base and no quote.
+     */
     std::string base_currency;
     std::string quote_currency;
+
+    /** @brief FX or IR, which decides the read and the shape. */
+    surface_kind kind = surface_kind::fx;
 };
 
 /**

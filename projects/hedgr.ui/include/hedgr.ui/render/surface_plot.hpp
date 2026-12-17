@@ -39,6 +39,9 @@ struct surface_plot_key final {
     std::uint64_t version = 0;
     std::int64_t as_of_ns = 0;
 
+    /** @brief The strike level whose expiry by term sheet an IR cube draws. */
+    std::size_t strike_index = 0;
+
     [[nodiscard]] bool operator==(const surface_plot_key&) const = default;
 };
 
@@ -68,17 +71,21 @@ struct surface_plot final {
     /** @brief The volatility at each grid point, row-major. */
     std::vector<double> zs;
 
-    /** @brief Where each strike label sits on the x axis. */
-    std::vector<double> strike_at;
-    std::vector<std::string> strike_text;
-    std::vector<const char*> strike_labels;
+    /** @brief What the axes across and deep are: strikes or terms, expiries. */
+    const char* x_title = "Strike";
+    const char* y_title = "Expiry";
+
+    /** @brief Where each label across (a strike, or an IR term) sits. */
+    std::vector<double> x_at;
+    std::vector<std::string> x_text;
+    std::vector<const char*> x_labels;
 
     /** @brief Where each expiry label sits on the y axis. */
-    std::vector<double> expiry_at;
-    std::vector<std::string> expiry_text;
-    std::vector<const char*> expiry_labels;
+    std::vector<double> y_at;
+    std::vector<std::string> y_text;
+    std::vector<const char*> y_labels;
 
-    /** @brief The grid's shape: strikes across, expiries deep. */
+    /** @brief The sheet's shape: strikes (or IR terms) across, expiries deep. */
     std::size_t x_count = 0;
     std::size_t y_count = 0;
 
@@ -93,9 +100,13 @@ struct surface_plot final {
 /**
  * @brief Rebuilds @p plot when @p key differs from the one it answers.
  *
- * An incomplete grid is not plotted: a surface with a hole in it is a read that
- * has not finished, and drawing the hole as a zero volatility would put a cliff
- * in a curve the deployment never stated.
+ * A grid whose value count does not match its shape is not plotted: drawing a
+ * missing tail as zero volatility would put a cliff in a surface the
+ * deployment never stated. A cell the deployment published no quote for is
+ * NaN, and stays NaN in the sheet rather than becoming a number.
+ *
+ * An FX surface, or an IR surface with one term, draws strikes across. An IR
+ * cube draws terms across at the key's strike level.
  *
  * @return whether it rebuilt.
  */
