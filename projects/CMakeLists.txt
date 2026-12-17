@@ -38,3 +38,17 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/hedgr.session)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/hedgr.runtime)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/hedgr.ui)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/hedgr.imgui)
+
+#
+# Every test binary switches logging off for its run, so its output is
+# Catch2's and not the code under test's log; HEDGR_TEST_LOG=<severity> writes
+# the log to the console instead. One listener, compiled into each binary.
+#
+foreach(component model store session runtime ui imgui)
+    set(test_target hedgr.${component}.tests)
+    if(TARGET ${test_target})
+        target_sources(${test_target} PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/hedgr.model/tests/quiet_logging.cpp)
+        target_link_libraries(${test_target} PRIVATE ores::logging)
+    endif()
+endforeach()
