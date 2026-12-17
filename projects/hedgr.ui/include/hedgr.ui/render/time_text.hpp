@@ -49,6 +49,26 @@ namespace hedgr::ui::render {
 [[nodiscard]] HEDGR_UI_EXPORT std::string age_text(std::int64_t age_ns);
 
 /**
+ * @brief How old a published object is - a surface, a curve - in the unit
+ * its cadence is read in: seconds under a minute, minutes under an hour,
+ * hours under a day, then days. Unlike a tick's age it is never capped,
+ * because a surface twenty minutes old and one a day old are different news.
+ */
+[[nodiscard]] inline std::string published_age_text(std::int64_t age_ns) {
+    constexpr std::int64_t second = 1'000'000'000;
+    if (age_ns < 0)
+        return "ahead";
+    const auto seconds = age_ns / second;
+    if (seconds < 60)
+        return std::to_string(seconds) + "s";
+    if (seconds < 3600)
+        return std::to_string(seconds / 60) + "m";
+    if (seconds < 86400)
+        return std::to_string(seconds / 3600) + "h";
+    return std::to_string(seconds / 86400) + "d";
+}
+
+/**
  * @brief How old a tick is, in the fewest characters that still tell a late
  * feed from a dead one.
  *

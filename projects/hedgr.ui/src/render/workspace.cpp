@@ -711,9 +711,15 @@ void workspace::render(const render_input& input) {
             }
             state.was_moving = moving;
         }
+        /*
+         * Only on the card's empty space: a right button over a widget is the
+         * widget's - the surface's orbit and double-click snap, a plot's own
+         * menu - and a Close menu at the end of a drag would take it.
+         */
         if (card
             && ImGui::BeginPopupContextWindow("##card-menu",
-                ImGuiPopupFlags_MouseButtonRight)) {
+                ImGuiPopupFlags_MouseButtonRight
+                    | ImGuiPopupFlags_NoOpenOverItems)) {
             if (ImGui::MenuItem("Close"))
                 keep_open = false;
             ImGui::EndPopup();

@@ -34,6 +34,7 @@
 #include "imgui.h"
 #include "implot.h"
 #include "implot3d.h"
+#include "implot3d_internal.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -79,8 +80,45 @@ void draw_surface(surface_plot& plot, const surface_plot_key& key,
         return;
     }
 
+    /*
+     * The controls are the library's, with the left button moved from pan to
+     * orbit: a pan slides the surface out through its own axes, which reads
+     * as broken, and orbiting is what a reader reaches for. The right button
+     * keeps the library's orbit and its double-click, which snaps to the face
+     * clicked or back to the start.
+     */
+    ImGui::TextDisabled("Drag to rotate \u00b7 scroll to zoom \u00b7 "
+                        "right double-click a face to look straight at it, "
+                        "elsewhere to reset");
+    size.y = std::max(size.y - ImGui::GetTextLineHeightWithSpacing(), 80.0f);
     if (ImPlot3D::BeginPlot("##surface", size,
-            ImPlot3DFlags_NoTitle | ImPlot3DFlags_NoLegend)) {
+            ImPlot3DFlags_NoTitle | ImPlot3DFlags_NoLegend
+                | ImPlot3DFlags_NoPan)) {
+        if (auto* held = ImPlot3D::GetCurrentPlot();
+            held != nullptr && held->Held
+            && ImGui::IsMouseDown(ImGuiMouseButton_Left)
+            && !held->IsRotationLocked()) {
+            const ImVec2 delta = ImGui::GetIO().MouseDelta;
+            if (delta.x != 0.0f || delta.y != 0.0f)
+                held->Rotation = orbit_surface(held->Rotation, delta);
+        }
+        /*
+         * A little lower than the library's 23 degrees: from above, the
+         * floor's depth takes the window's height, and a surface is read
+         * across its strikes and down its expiries, which a lower eye sees
+         * wider.
+         */
+        constexpr double elevation = 18.0;
+        constexpr double azimuth = -45.0;
+        ImPlot3D::SetupBoxInitialRotation(elevation, azimuth);
+        ImPlot3D::SetupBoxRotation(elevation, azimuth, false,
+            ImPlot3DCond_Once);
+        const auto* current = ImPlot3D::GetCurrentPlot();
+        const auto box = fit_surface_box(size,
+            current != nullptr ? current->InitialRotation : ImPlot3DQuat());
+        ImPlot3D::SetupBoxScale(box.scale.x, box.scale.y, box.scale.z);
+        ImPlot3D::PushStyleVar(ImPlot3DStyleVar_ViewScaleFactor,
+            box.view_factor);
         ImPlot3D::SetupAxis(ImAxis3D_X, plot.x_title);
         ImPlot3D::SetupAxis(ImAxis3D_Y, plot.y_title);
         ImPlot3D::SetupAxis(ImAxis3D_Z, "Volatility");
@@ -97,6 +135,7 @@ void draw_surface(surface_plot& plot, const surface_plot_key& key,
             static_cast<int>(plot.y_count), plot.low, plot.high);
         ImPlot3D::PopColormap();
         ImPlot3D::EndPlot();
+        ImPlot3D::PopStyleVar();
     }
 }
 
@@ -197,7 +236,8 @@ std::size_t choose_on_axis(const char* id, const char* caption,
  * wing to call wing in the blueprint's order. A swaption cube's smile is one
  * expiry and one term across the strike levels.
  */
-void draw_surface_smile(const model::state::surface_row& row,
+void draw_surface_smile(const surface_plot& plot,
+    const model::state::surface_row& row,
     const model::state::surface_table& surfaces, window_ui_state& state,
     bool normal) {
     const auto& expiries = surfaces.axis(row.expiry_axis);
@@ -213,7 +253,8 @@ void draw_surface_smile(const model::state::surface_row& row,
             "The swap term whose smile is drawn.", surfaces.axis(row.term_axis),
             state.surface_smile_term);
     }
-    if (expiry >= row.rows || term >= row.layers() || strikes.pillars.empty())
+    if (expiry >= row.rows || term >= row.layers() || strikes.pillars.empty()
+        || plot.strike_labels.size() < row.columns)
         return;
 
     const auto* values
@@ -242,7 +283,7 @@ void draw_surface_smile(const model::state::surface_row& row,
             ImPlotFlags_NoLegend | ImPlotFlags_NoTitle)) {
         ImPlot::SetupAxes("Strike", "Volatility");
         ImPlot::SetupAxisTicks(ImAxis_X1, strikes.positions.data(), count,
-            strikes.labels.data());
+            plot.strike_labels.data());
         ImPlot::SetupAxisLimits(ImAxis_X1, -0.5,
             static_cast<double>(count) - 0.5, ImGuiCond_Always);
         ImPlot::SetupAxisLimits(ImAxis_Y1, low - pad, high + pad,
@@ -349,21 +390,27 @@ void render_vol_surface(window_handle handle, const render_input& input,
         verdict);
 
     /*
-     * Staleness is the deployment's verdict against its threshold for the
-     * kind, when the read states one: a published surface is not a tick
-     * stream, so the client's own age thresholds would judge it by the wrong
-     * clock. A read that states no verdict - every IR read - is judged by its
-     * age, which is the only fact left.
+     * A surface is judged on a surface's clock, not a tick's: it is published
+     * every fifteen minutes or so. The deployment's verdict, when the read
+     * states one (an FX read does), decides stale; below that, the surface's
+     * own age tells live from delayed. An IR read states no verdict, so its
+     * age decides all three. The age is written in hours and days, because a
+     * surface a day old is not "more than ten minutes" old.
      */
     using hedgr::model::domain::data_health;
-    const auto health = !has_grid ? data_health::unavailable
-        : !row->facts.stale_stated
+    const auto aged = row != nullptr
         ? hedgr::model::domain::assess_data_health(row->as_of_ns,
-              input.wall_now_ns, hedgr::model::domain::fx_health_thresholds)
-        : row->facts.stale ? data_health::stale
-                           : data_health::live;
+              input.wall_now_ns, hedgr::model::domain::surface_health_thresholds)
+        : data_health::unavailable;
+    const auto health = !has_grid ? data_health::unavailable
+        : !row->facts.stale_stated ? aged
+        : row->facts.stale         ? data_health::stale
+        : aged == data_health::stale ? data_health::delayed
+                                     : aged;
     set_health_foot(foot, health, row != nullptr ? row->as_of_ns : 0,
         input.wall_now_ns, reading);
+    if (row != nullptr && row->as_of_ns > 0 && input.wall_now_ns > 0)
+        foot.age = published_age_text(input.wall_now_ns - row->as_of_ns);
     widget::set_view_foot(foot, verdict);
 
     ImGui::AlignTextToFramePadding();
@@ -503,7 +550,10 @@ void render_vol_surface(window_handle handle, const render_input& input,
                 draw_surface_grid(state.surface_view, normal);
                 break;
             case 2:
-                draw_surface_smile(*row, input.surfaces, state, normal);
+                update_surface_plot(state.surface_view, key, *row,
+                    input.surfaces);
+                draw_surface_smile(state.surface_view, *row, input.surfaces,
+                    state, normal);
                 break;
             default:
                 draw_surface(state.surface_view, key, *row, input.surfaces,
