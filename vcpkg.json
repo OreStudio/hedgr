@@ -13,6 +13,7 @@
             ]
         },
         "implot",
+        "implot3d",
         {
             "name": "glfw3",
             "features": [
@@ -39,7 +40,6 @@
                 "msgpack"
             ]
         },
-        "jwt-cpp",
         "stb",
         {
             "name": "sqlite3",
@@ -50,6 +50,18 @@
         "sqlgen",
         "catch2",
         "lunasvg",
-        "boost-multi-index"
+        "boost-multi-index",
+        "boost-graph",
+        "boost-json",
+        "boost-url",
+        "boost-multiprecision",
+        "eigen3",
+        "libarchive",
+        "libpq",
+        "cli",
+        "cnats",
+        "msgpack-c",
+        "yyjson",
+        "immer"
     ]
 }

@@ -441,9 +441,8 @@ void sign_in_unreachable(instance_manager& manager,
 /**
  * @brief An open_window request for @p kind on one pair.
  *
- * The series id names a chart's series or a term structure's curve, and a
- * term structure gets two members so the runtime treats it as readable. The
- * CRM fields are set for every kind and ignored by all but the matrix.
+ * The series id names a chart's series or a term structure's curve. The CRM
+ * fields are set for every kind and ignored by all but the matrix.
  */
 [[nodiscard]] command open_window(window_kind kind, std::string instance_id,
     std::string account_id, std::string series_id = {}) {
@@ -454,8 +453,6 @@ void sign_in_unreachable(instance_manager& manager,
     request.new_window_kind = kind;
     request.series_id = std::move(series_id);
     request.series_label = "FX GBP/USD";
-    request.member_ids = {"m-1y", "m-2y"};
-    request.member_tenors = {"1Y", "2Y"};
     request.party_id = "p";
     request.crm_name = "majors";
     return request;
@@ -1289,6 +1286,9 @@ TEST_CASE("a probe leaves the session table untouched", "[runtime]") {
 
     const auto status_before = manager.sessions().status(*session);
     REQUIRE(status_before == session_status::failed);
+    const std::string error_before{manager.sessions().last_error(*session)};
+    REQUIRE(error_before.starts_with("the instance is not reachable"));
+    REQUIRE(error_before.ends_with("(unreachable)"));
 
     const auto probed = wait_until([&manager, &handle] {
         manager.pump();
@@ -1303,8 +1303,7 @@ TEST_CASE("a probe leaves the session table untouched", "[runtime]") {
      */
     REQUIRE(manager.sessions().size() == 1);
     REQUIRE(manager.sessions().status(*session) == status_before);
-    REQUIRE(manager.sessions().last_error(*session) ==
-        "the instance is not reachable (unreachable)");
+    REQUIRE(manager.sessions().last_error(*session) == error_before);
 
     manager.stop();
 }
@@ -2265,6 +2264,7 @@ TEST_CASE("each window kind opens with its own cadence and deadline",
         {window_kind::mini_plot, "s-1", std::chrono::seconds{2}, true, true},
         {window_kind::vol_surface, "blueprint-1", std::chrono::seconds{30},
             true, false},
+        {window_kind::rate_ladder, {}, std::chrono::seconds{30}, true, false},
     };
     REQUIRE(expected.size() == hedgr::model::domain::window_kind_count);
 
@@ -2464,8 +2464,6 @@ struct read_starter final {
             request.image_id = "img-1";
             request.curve_key = "curve-1";
             request.curve_label = "Curve";
-            request.member_ids = {"m-1y", "m-2y"};
-            request.member_tenors = {"1Y", "2Y"};
             push_command(manager, request);
         };
     };
@@ -2862,77 +2860,22 @@ TEST_CASE("a restored chart is re-pointed at the series the catalogue holds now"
     manager.stop();
 }
 
-TEST_CASE("a curve window reopened with more rungs takes them", "[windows]") {
-    const temporary_database database("curve-reopen");
-    instance_manager manager(0, unreachable_actors());
-    REQUIRE(manager.start(database.path(), seed_options()).has_value());
-    set_up_read_scenario(manager, read_scenario::authenticated);
-
-    /*
-     * A curve window is keyed by the row that was clicked, not by the rungs
-     * that row belongs to, so its membership can improve between openings.
-     * Reopening must restate it: a window that kept its first answer drew one
-     * rung for ever, however the grouping was fixed.
-     */
-    auto first = open_window(window_kind::term_structure, read_instance,
-        read_account, "curve-1");
-    first.member_ids = {"m-1d"};
-    first.member_tenors = {"1D"};
-    push_command(manager, first);
-    manager.pump();
-
-    const auto window = *manager.windows().find(
-        std::format("terms:{}:{}:curve-1", read_instance, read_account));
-    const auto* started = std::get_if<hedgr::model::domain::term_structure_state>(
-        &manager.windows().state(window));
-    REQUIRE(started != nullptr);
-    REQUIRE(started->member_ids == std::vector<std::string>{"m-1d"});
-
-    auto second = open_window(window_kind::term_structure, read_instance,
-        read_account, "curve-1");
-    second.member_ids = {"m-0d", "m-3m"};
-    second.member_tenors = {"0D", "3M"};
-    second.series_label = "IR AUD IR_SWAP";
-    push_command(manager, second);
-    manager.pump();
-
-    const auto* terms = std::get_if<hedgr::model::domain::term_structure_state>(
-        &manager.windows().state(window));
-    REQUIRE(terms != nullptr);
-    CHECK(terms->member_ids == std::vector<std::string>{"m-0d", "m-3m"});
-    CHECK(terms->member_tenors == std::vector<std::string>{"0D", "3M"});
-    CHECK(terms->label == "IR AUD IR_SWAP");
-
-    manager.stop();
-}
-
-TEST_CASE("a term structure whose member lists differ is never read",
+TEST_CASE("a term structure that names no curve is never read",
     "[runtime][reads]") {
-    const temporary_database database("term-structure-mismatch");
+    const temporary_database database("term-structure-unnamed");
     instance_manager manager(0, unreachable_actors());
     REQUIRE(manager.start(database.path(), seed_options()).has_value());
     set_up_read_scenario(manager, read_scenario::authenticated);
-
-    auto window = open_window(window_kind::term_structure, read_instance,
-        read_account, "curve-1");
-    window.member_tenors = {"1Y"};
-    push_command(manager, window);
-    CHECK(held_curve(manager, read_instance, read_account, "curve-1")
-        == nullptr);
 
     command load;
     load.kind = command_kind::load_term_structure;
     load.instance_id = read_instance;
     load.account_id = read_account;
-    load.curve_key = "curve-2";
     load.curve_label = "Curve";
-    load.member_ids = {"m-1y", "m-2y"};
-    load.member_tenors = {"1Y"};
     push_command(manager, load);
-    CHECK(held_curve(manager, read_instance, read_account, "curve-2")
-        == nullptr);
+    CHECK(held_curve(manager, read_instance, read_account, "") == nullptr);
 
-    load.member_tenors = {"1Y", "2Y"};
+    load.curve_key = "curve-2";
     push_command(manager, load);
     CHECK(held_curve(manager, read_instance, read_account, "curve-2")
         != nullptr);
@@ -3434,47 +3377,26 @@ TEST_CASE("live desk: a signed-in manager holds its currency map",
     manager.stop();
 }
 
-TEST_CASE("a term structure holds every rung, so the ladder has ticks",
+TEST_CASE("a term structure holds no series for the feed to watch",
     "[runtime][reads]") {
     const temporary_database database("term-structure-rungs");
     instance_manager manager(0, unreachable_actors());
     REQUIRE(manager.start(database.path(), seed_options()).has_value());
     set_up_read_scenario(manager, read_scenario::authenticated);
 
-    auto window = open_window(window_kind::term_structure, read_instance,
-        read_account, "curve-1");
-    window.member_ids = {"m-on", "m-1y", "m-30y"};
-    window.member_tenors = {"ON", "1Y", "30Y"};
-    push_command(manager, window);
+    push_command(manager, open_window(window_kind::term_structure,
+        read_instance, read_account, "curve-1"));
 
     const auto opened = find_window_of_kind(manager, window_kind::term_structure);
     REQUIRE(opened.has_value());
 
     /*
-     * A rung is a series, and the feed watches the series a window holds. So a
-     * term structure that held only its curve key would draw a ladder of values
-     * that never moved: one read of the whole curve every thirty seconds.
+     * The curve is one object the deployment publishes, not a series per rung,
+     * so the window subscribes the feed to nothing: a subscription it held
+     * would watch a series the window never draws.
      */
-    const auto held = manager.windows().series(*opened);
-    REQUIRE(held.size() == 3);
-
-    const auto key = manager.market().key_of(held[0]);
-    REQUIRE(key.has_value());
-    CHECK(key->series_id == "m-on");
-    CHECK(manager.market().watchers(held[0]) == 1);
-
-    /* Each rung holds exactly one watch, and the window's own lifetime ends
-     * them: a rung nobody releases is a subscription nobody closes. */
-    for (const auto handle : held)
-        CHECK(manager.market().watchers(handle) == 1);
-
-    push_command(manager, [&] {
-        command close;
-        close.kind = command_kind::close_window;
-        close.window_id = manager.windows().id(*opened);
-        return close;
-    }());
-    for (const auto handle : held)
-        CHECK(manager.market().watchers(handle) == 0);
+    CHECK(manager.windows().series(*opened).empty());
+    CHECK(held_curve(manager, read_instance, read_account, "curve-1")
+        != nullptr);
     manager.stop();
 }

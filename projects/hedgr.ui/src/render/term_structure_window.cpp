@@ -133,13 +133,19 @@ void render_term_structure(window_handle handle, const render_input& input,
     const bool reading = row != nullptr
         && row->state == hedgr::model::state::curve_state::reading;
     auto facts = session_view_facts(input, handle);
-    facts.reading = row == nullptr || reading;
+    const bool names_curve = !terms->curve_key.empty();
+    facts.reading = names_curve && (row == nullptr || reading);
     facts.read_failure = row != nullptr ? std::string_view{row->error}
                                         : std::string_view{};
     facts.has_data = has_data;
-    facts.empty_what = "This curve holds no points.";
+    facts.empty_what = names_curve
+        ? "This curve holds no points."
+        : "This window names no published curve: it was saved by an older "
+          "Hedgr that assembled curves from series. Open the curve again "
+          "from the market window.";
     const auto verdict = widget::view_state_of(facts);
-    trace_view_state("term structure", terms->label, state, verdict);
+    trace_view_state("term structure", terms->label, foot.identity, state,
+        verdict);
 
     set_health_foot(foot,
         hedgr::model::domain::assess_data_health(newest_at_ns,
@@ -164,14 +170,12 @@ void render_term_structure(window_handle handle, const render_input& input,
     }
     ImGui::SameLine();
     /*
-     * Every rung of a curve shares one subject, so the first rung's identity
-     * names the curve's currency. A published curve is not a catalogue row and
-     * has no rung to ask, so it falls back to its name.
+     * A published curve is one calibrated object and not a catalogue row, so
+     * there is no series to ask for its currency and the flags come from its
+     * name.
      */
-    const std::string_view flags_series = terms->member_ids.empty()
-        ? std::string_view{} : std::string_view{terms->member_ids.front()};
     draw_series_flags(input, *session,
-        currencies_of_series(input, *session, flags_series, terms->label));
+        currencies_of_series(input, *session, {}, terms->label));
 
     const float foot_height = widget::status_foot_height(status, foot);
     const ImVec2 available = ImGui::GetContentRegionAvail();
@@ -189,8 +193,7 @@ void render_term_structure(window_handle handle, const render_input& input,
         constexpr std::size_t most_rungs = 64;
         static thread_local std::array<ladder_rung, most_rungs> rungs;
         const auto shown = std::min(pillars, most_rungs);
-        curve_ladder(input, *session, *terms, *row, *axis,
-            std::span{rungs.data(), shown});
+        curve_ladder(*row, *axis, std::span{rungs.data(), shown});
 
         constexpr ImGuiTableFlags ladder_flags = ImGuiTableFlags_RowBg
             | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY
@@ -219,14 +222,8 @@ void render_term_structure(window_handle handle, const render_input& input,
                     ImGui::PushFont(icon::numeric_font());
                     ImGui::TextUnformatted(format_price(*rung.mid).c_str());
                     ImGui::PopFont();
-                    if (rung.ticking)
-                        ImGui::SetItemTooltip(
-                            "A tick from this rung's own series: the row moves "
-                            "as the market does.");
-                    else
-                        ImGui::SetItemTooltip(
-                            "The value in the newest curve this window read. "
-                            "The rung has no ticks of its own yet.");
+                    ImGui::SetItemTooltip(
+                        "The value in the newest curve this window read.");
                 } else {
                     ImGui::TextDisabled("-");
                 }

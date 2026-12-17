@@ -20,9 +20,8 @@
 #include "hedgr.runtime/service/read_service.hpp"
 #include "hedgr.runtime/service/curve_mapping.hpp"
 #include "hedgr.runtime/worker/market_worker.hpp"
-#include "ores.logging/boost_severity.hpp"
+#include "ores.logging/logger.hpp"
 #include "support.hpp"
-#include <boost/log/sources/severity_feature.hpp>
 #include <chrono>
 #include <cstdint>
 #include <format>
@@ -113,7 +112,9 @@ std::optional<refusal> read_service::start(const read_request& request) {
     case read_kind::vol_surface:
         start_vol_surface_read(request.window);
         return std::nullopt;
-    case read_kind::crm_batch:
+    case read_kind::rate_ladder:
+        start_rate_ladder_read(request.window);
+        return std::nullopt;    case read_kind::crm_batch:
         start_crm_read(request.window);
         return std::nullopt;
     case read_kind::deployment:
@@ -202,7 +203,7 @@ read_service::start_deployment_read(std::string_view window_id) {
         return std::nullopt;
 
     pending_.mark(id);
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Starting a deployment read for '" << read->instance_id << "' / '"
         << read->account_id << "'";
     return std::nullopt;
@@ -289,7 +290,7 @@ std::optional<refusal> read_service::launch_market_read(
         static_cast<void>(market_.intern(read.instance_id, read.account_id,
             series_id));
 
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Starting a market " << (catalogue ? "catalogue" : "points")
         << " read for '" << read.instance_id << "' / '" << read.account_id
         << "'"
@@ -410,22 +411,9 @@ void read_service::start_term_structure_read(
         return;
     const auto spec = windows_.spec(handle, sessions_);
     const auto* st = std::get_if<domain::term_structure_state>(&spec.state);
-    /*
-     * A window with no tenor members is a curve the deployment publishes: the
-     * whole ladder arrives from one call rather than a series per tenor. A
-     * window with members is assembled from their ticks, and its members must
-     * pair with their tenors.
-     */
-    const bool published = st != nullptr && st->member_ids.empty();
-    const bool members_pair = published
-        || (st != nullptr && st->member_ids.size() == st->member_tenors.size());
-    if (st == nullptr || st->curve_key.empty() || !members_pair) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
-            << "Term structure window "
-            << (st == nullptr ? "holds no curve" : st->curve_key)
-            << " not read: " << (st == nullptr ? 0 : st->member_ids.size())
-            << " members for "
-            << (st == nullptr ? 0 : st->member_tenors.size()) << " tenors";
+    if (st == nullptr || st->curve_key.empty()) {
+        ORES_LOG_SEV(lg(), ores::logging::warn)
+            << "Term structure window not read: it names no curve";
         return;
     }
     if (!spec.session)
@@ -435,26 +423,8 @@ void read_service::start_term_structure_read(
     if (!read)
         return;
 
-    worker::curve_request request{.key = st->curve_key,
-        .label = st->label,
-        .published = published,
-        .member_ids = st->member_ids,
-        .member_tenors = st->member_tenors};
-    /*
-     * A member with no tenor of its own carries the whole ladder, and the
-     * deployment states that shape rather than leaving it to be inferred: the
-     * evolution read declares the object's axes and every node on them. The
-     * catalogue is where the series' typed identity is stated, so the request
-     * takes it from there rather than from a command that never had it.
-     */
-    if (!published && st->member_tenors.front().empty()) {
-        const auto* catalogue = market_.catalogue(read->instance_id,
-            read->account_id);
-        const auto* row = catalogue != nullptr
-            ? catalogue->row_of(st->member_ids.front()) : nullptr;
-        if (row != nullptr)
-            request.member_identity = row->identity;
-    }
+    const worker::curve_request request{.key = st->curve_key,
+        .label = st->label};
     if (!submit_read(*read, request))
         return;
     curves_.begin(curves_.intern(read->instance_id, read->account_id,
@@ -463,19 +433,12 @@ void read_service::start_term_structure_read(
 
 void read_service::load_term_structure(
     const model::command::command& cmd) {
-    const bool published = cmd.member_ids.empty();
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Term structure '" << cmd.curve_key << "' from '" << cmd.series_id
-        << "': " << (published ? std::string{"published curve"}
-                               : std::format("{} members, {} tenors",
-                                     cmd.member_ids.size(),
-                                     cmd.member_tenors.size()));
-    if (cmd.curve_key.empty()
-        || (!published
-            && cmd.member_ids.size() != cmd.member_tenors.size())) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
-            << "Term structure '" << cmd.curve_key
-            << "' not read: the members and their tenors do not pair up";
+        << "': published curve";
+    if (cmd.curve_key.empty()) {
+        ORES_LOG_SEV(lg(), ores::logging::warn)
+            << "Term structure not read: the command names no curve";
         return;
     }
     auto read = session_read_for(cmd.instance_id, cmd.account_id,
@@ -483,23 +446,8 @@ void read_service::load_term_structure(
     if (!read)
         return;
 
-    worker::curve_request request{.key = cmd.curve_key,
-        .label = cmd.curve_label,
-        .published = published,
-        .member_ids = cmd.member_ids,
-        .member_tenors = cmd.member_tenors};
-    /*
-     * As in start_term_structure_read: a composite member is read as the shape
-     * the deployment states, which needs the series' typed identity.
-     */
-    if (!published && cmd.member_tenors.front().empty()) {
-        const auto* catalogue = market_.catalogue(cmd.instance_id,
-            cmd.account_id);
-        const auto* row = catalogue != nullptr
-            ? catalogue->row_of(cmd.member_ids.front()) : nullptr;
-        if (row != nullptr)
-            request.member_identity = row->identity;
-    }
+    const worker::curve_request request{.key = cmd.curve_key,
+        .label = cmd.curve_label};
     if (!submit_read(*read, request))
         return;
     curves_.begin(curves_.intern(cmd.instance_id, cmd.account_id,
@@ -513,7 +461,7 @@ void read_service::start_vol_surface_read(
     const auto spec = windows_.spec(handle, sessions_);
     const auto* surface = std::get_if<domain::vol_surface_state>(&spec.state);
     if (surface == nullptr || surface->blueprint_id.empty()) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Volatility window "
             << (surface == nullptr ? "holds no surface" : surface->label)
             << " not read: it names no blueprint";
@@ -543,11 +491,11 @@ void read_service::start_vol_surface_read(
 }
 
 void read_service::load_vol_surface(const model::command::command& cmd) {
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Volatility surface '" << cmd.blueprint_id << "' ("
         << cmd.curve_label << ")";
     if (cmd.blueprint_id.empty()) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Volatility surface not read: the command names no blueprint";
         return;
     }
@@ -564,6 +512,66 @@ void read_service::load_vol_surface(const model::command::command& cmd) {
         return;
     surfaces_.begin(surfaces_.intern(cmd.instance_id, cmd.account_id,
         cmd.blueprint_id));
+}
+
+void read_service::start_rate_ladder_read(model::state::window_handle handle) {
+    if (!is_open() || !windows_.contains(handle))
+        return;
+    const auto spec = windows_.spec(handle, sessions_);
+    const auto* ladder = std::get_if<domain::rate_ladder_state>(&spec.state);
+    if (ladder == nullptr || ladder->currency.empty()) {
+        ORES_LOG_SEV(lg(), ores::logging::warn)
+            << "Rates window "
+            << (ladder == nullptr ? "holds no ladder" : ladder->label)
+            << " not read: it names no currency";
+        return;
+    }
+    if (!spec.session)
+        return;
+    auto read = session_read_for(spec.session->instance_id,
+        spec.session->account_id, read_gate::signed_in);
+    if (!read)
+        return;
+
+    /*
+     * The ladder's instant is the clock's now, which reads the newest quotes
+     * the deployment holds. A desk wants the current ladder; a historical one
+     * would be a different screen.
+     */
+    const auto key = model::state::ladder_key(ladder->currency,
+        ladder->instrument_type, ladder->forward_start);
+    if (!submit_read(*read, worker::rate_ladder_request{
+                         .currency = ladder->currency,
+                         .instrument_type = ladder->instrument_type,
+                         .forward_start = ladder->forward_start,
+                         .key = key}))
+        return;
+    ladders_.begin(read->instance_id, read->account_id, key);
+}
+
+void read_service::load_rate_ladder(const model::command::command& cmd) {
+    ORES_LOG_SEV(lg(), ores::logging::info)
+        << "Rate ladder for " << cmd.currency << " " << cmd.instrument_type
+        << (cmd.forward_start.empty() ? "" : " " + cmd.forward_start);
+    if (cmd.currency.empty()) {
+        ORES_LOG_SEV(lg(), ores::logging::warn)
+            << "Rate ladder not read: the command names no currency";
+        return;
+    }
+    auto read = session_read_for(cmd.instance_id, cmd.account_id,
+        read_gate::signed_in);
+    if (!read)
+        return;
+
+    const auto key = model::state::ladder_key(cmd.currency, cmd.instrument_type,
+        cmd.forward_start);
+    if (!submit_read(*read, worker::rate_ladder_request{
+                         .currency = cmd.currency,
+                         .instrument_type = cmd.instrument_type,
+                         .forward_start = cmd.forward_start,
+                         .key = key}))
+        return;
+    ladders_.begin(cmd.instance_id, cmd.account_id, key);
 }
 
 void read_service::load_image(const model::command::command& cmd) {
@@ -588,7 +596,7 @@ void read_service::start_market_backfill(std::string_view instance_id,
     auto read = session_read_for(instance_id, account_id,
         read_gate::signed_in_with_token);
     if (!read) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "Backfill for series '" << series_id << "' on '" << instance_id
             << "' / '" << account_id
             << "' not started: no signed-in session with a token";
@@ -597,7 +605,7 @@ void read_service::start_market_backfill(std::string_view instance_id,
 
     const auto id = request_id::points(instance_id, account_id, series_id);
     if (pending_.contains(id)) {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Backfill for series '" << series_id
             << "' not started: one is already in flight";
         return;
@@ -612,7 +620,7 @@ void read_service::start_market_backfill(std::string_view instance_id,
         return;
 
     pending_.mark(id);
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Seeding live history for series '" << series_id << "' on '"
         << instance_id << "' / '" << account_id << "': first load reads the "
         << "ticks of a span widened until it holds "
@@ -637,7 +645,7 @@ void read_service::load_history(const model::command::command& cmd) {
     const auto id = request_id::history(cmd.instance_id, cmd.account_id,
         cmd.series_id);
     if (pending_.contains(id)) {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "History for series '" << cmd.series_id
             << "' not started: one is already in flight";
         return;
@@ -646,7 +654,7 @@ void read_service::load_history(const model::command::command& cmd) {
     auto read = session_read_for(cmd.instance_id, cmd.account_id,
         read_gate::signed_in_with_token);
     if (!read) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "History for series '" << cmd.series_id
             << "' not started: no signed-in session with a token";
         return;
@@ -665,7 +673,7 @@ void read_service::load_history(const model::command::command& cmd) {
     pending_.mark(id);
     market_.begin_history(*held);
     ++history_reads_started_;
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Reading history for series '" << cmd.series_id << "': span_ns="
         << cmd.history_span_ns << " level=" << static_cast<int>(plan->level)
         << " held_oldest_at_ns=" << plan->to_ns
@@ -689,6 +697,8 @@ bool read_service::apply(const model::event::event& ev) {
                 ev.published_curves, ev.published_curves_error);
             market_.apply_surface_blueprints(ev.instance_id, ev.account_id,
                 ev.surface_blueprints, ev.surface_blueprints_error);
+            market_.apply_instruments(ev.instance_id, ev.account_id,
+                ev.instruments, ev.instruments_error);
         } else {
             market_.fail_catalogue(ev.instance_id, ev.account_id,
                 ev.message);
@@ -732,11 +742,20 @@ bool read_service::apply(const model::event::event& ev) {
         }
         return true;
     }
+    case event::event_kind::rate_ladder: {
+        if (ev.message.empty())
+            ladders_.apply(ev.instance_id, ev.account_id, ev.ladder_key,
+                ev.ladder);
+        else
+            ladders_.fail(ev.instance_id, ev.account_id, ev.ladder_key,
+                ev.message);
+        return true;
+    }
     case event::event_kind::image_loaded: {
         const auto key = model::state::make_tenant_key(ev.tenant_id,
             ev.image_id);
         if (ev.message.empty()) {
-            BOOST_LOG_SEV(lg(), ores::logging::info)
+            ORES_LOG_SEV(lg(), ores::logging::info)
                 << "Image '" << ev.image_id << "' for tenant '" << ev.tenant_id
                 << "' read: " << ev.bytes.size() << " bytes of '" << ev.mime_type
                 << "'";
@@ -748,7 +767,7 @@ bool read_service::apply(const model::event::event& ev) {
                 failed_images_.insert(key);
             }
         } else {
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Image '" << ev.image_id << "' for tenant '" << ev.tenant_id
                 << "' could not be read: " << ev.message;
             failed_images_.insert(key);
@@ -772,7 +791,7 @@ bool read_service::apply(const model::event::event& ev) {
             market_.find(ev.instance_id, ev.account_id, ev.series_id);
         if (!held) {
             ++unheld_points_;
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Dropped " << ev.points.size() << " points for series '"
                 << ev.series_id << "': no row is held for it";
             return true;
@@ -785,7 +804,7 @@ bool read_service::apply(const model::event::event& ev) {
                 model::domain::market_level::medium);
             const auto coarse = market_.columns(*held,
                 model::domain::market_level::coarse);
-            BOOST_LOG_SEV(lg(), ores::logging::info)
+            ORES_LOG_SEV(lg(), ores::logging::info)
                 << "Seeded series '" << ev.series_id << "' from "
                 << ev.points.size() << " observations: fine=" << fine.size
                 << " medium=" << medium.size << " coarse=" << coarse.size
@@ -796,7 +815,7 @@ bool read_service::apply(const model::event::event& ev) {
                               : std::string{});
         } else {
             market_.fail(*held, ev.message, ev.observed_at_ns);
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Backfill for series '" << ev.series_id
                 << "' failed: " << ev.message;
         }
@@ -807,7 +826,7 @@ bool read_service::apply(const model::event::event& ev) {
             market_.find(ev.instance_id, ev.account_id, ev.series_id);
         if (!held) {
             ++unheld_points_;
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Dropped " << ev.points.size()
                 << " history points for series '" << ev.series_id
                 << "': no row is held for it";
@@ -816,7 +835,7 @@ bool read_service::apply(const model::event::event& ev) {
         if (!ev.message.empty()) {
             market_.abandon_history(*held);
             market_.fail(*held, ev.message, ev.observed_at_ns);
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "History for series '" << ev.series_id
                 << "' failed: " << ev.message;
             return true;
@@ -829,7 +848,7 @@ bool read_service::apply(const model::event::event& ev) {
                 || ev.points.front().at_ns > ev.history_from_ns
                 ? "the server holds nothing older"
                 : "the span is covered";
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "History for series '" << ev.series_id << "' seeded from "
             << ev.points.size() << " observations: from_ns="
             << ev.history_from_ns << " outcome='" << outcome << "'"

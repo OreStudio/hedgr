@@ -21,7 +21,7 @@
 #include "hedgr.runtime/worker/tick_silence.hpp"
 #include "hedgr.model/event/event.hpp"
 #include "hedgr.session/transport/session_link.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <algorithm>
 #include <chrono>
 #include <format>
@@ -74,12 +74,6 @@ constexpr std::uint32_t surface_blueprint_limit = 200;
         + (detail.empty() ? std::string{} : " (" + detail + ")") + ".";
 }
 
-[[nodiscard]] std::string describe(const transport::session_error& error) {
-    return error.message.empty()
-        ? std::string{transport::to_string(error.code)}
-        : error.message;
-}
-
 [[nodiscard]] std::int64_t now_ns() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch())
@@ -118,10 +112,10 @@ market_read_report report_market_read(const read_request& request,
                 count, code);
         }
         return {false, std::format("Market catalogue for '{}' holds {} series "
-                                   "of {} parties and {} published curves; by "
-                                   "provider: {}",
+                                   "of {} parties, {} instruments and {} "
+                                   "published curves; by provider: {}",
             instance, fact.series.size(), parties.size(),
-            fact.published_curves.size(), providers)};
+            fact.instruments.size(), fact.published_curves.size(), providers)};
     }
 
     const auto* history = std::get_if<market_history_request>(&request);
@@ -174,11 +168,36 @@ void run_market_read(transport::session_link& link, const read_request& request,
     const auto instance = answer.instance_id;
     const bool catalogue = std::holds_alternative<catalogue_request>(request);
 
+    /*
+     * A ladder is one object and one read, and it has nothing to do with the
+     * tick silence a chart's read observes: a ladder that fails is a fact the
+     * window shows, not a series that has gone quiet.
+     */
+    if (const auto* ladder = std::get_if<rate_ladder_request>(&request)) {
+        if (const auto read = link.rate_ladder(ladder->currency,
+                ladder->instrument_type, ladder->forward_start, {}, 0);
+            read) {
+            answer.ladder = *read;
+            ORES_LOG_SEV(lg(), ores::logging::info)
+                << "Rate ladder for " << ladder->currency << " "
+                << ladder->instrument_type << " on '" << instance << "': "
+                << read->rungs.size() << " rungs from "
+                << read->provider_count << " providers";
+        } else {
+            answer.message = transport::describe(read.error());
+            ORES_LOG_SEV(lg(), ores::logging::warn)
+                << "The rate ladder read for '" << ladder->currency << " "
+                << ladder->instrument_type << "' failed: " << answer.message;
+        }
+        answer.observed_at_ns = now_ns();
+        return;
+    }
+
     if (!catalogue && silence().silent(instance, now_ns())) {
         answer.message = unanswered_text("not asked again for a few seconds");
         answer.observed_at_ns = now_ns();
         const auto report = report_market_read(request, answer);
-        BOOST_LOG_SEV(lg(), ores::logging::warn) << report.text;
+        ORES_LOG_SEV(lg(), ores::logging::warn) << report.text;
         return;
     }
 
@@ -208,7 +227,7 @@ void run_market_read(transport::session_link& link, const read_request& request,
             if (const auto providers = link.list_providers(); providers) {
                 answer.providers = std::move(*providers);
             } else {
-                BOOST_LOG_SEV(lg(), ores::logging::warn)
+                ORES_LOG_SEV(lg(), ores::logging::warn)
                     << "The market provider read failed: "
                     << providers.error().message;
             }
@@ -243,9 +262,8 @@ void run_market_read(transport::session_link& link, const read_request& request,
                 }
             } else {
                 answer.surface_blueprints_error
-                    = surfaces.error().message.empty()
-                    ? surfaces.error().detail : surfaces.error().message;
-                BOOST_LOG_SEV(lg(), ores::logging::warn)
+                    = transport::describe(surfaces.error());
+                ORES_LOG_SEV(lg(), ores::logging::warn)
                     << "The surface blueprint read failed: "
                     << answer.surface_blueprints_error;
             }
@@ -254,14 +272,29 @@ void run_market_read(transport::session_link& link, const read_request& request,
                 curves) {
                 answer.published_curves = std::move(*curves);
             } else {
-                answer.published_curves_error = curves.error().message.empty()
-                    ? curves.error().detail : curves.error().message;
-                BOOST_LOG_SEV(lg(), ores::logging::warn)
+                answer.published_curves_error
+                    = transport::describe(curves.error());
+                ORES_LOG_SEV(lg(), ores::logging::warn)
                     << "The published curve read failed: "
                     << answer.published_curves_error;
             }
+
+            /*
+             * The instruments the deployment groups those series into: the
+             * rows the market window draws. Read whole rather than filtered,
+             * because the window shows the whole catalogue and narrows it in
+             * place; a failed read leaves the list empty and says why, which is
+             * a different thing from a deployment that holds none.
+             */
+            if (auto instruments = link.list_instruments({}); instruments) {
+                answer.instruments = std::move(*instruments);
+            } else {
+                answer.instruments_error = transport::describe(instruments.error());
+                ORES_LOG_SEV(lg(), ores::logging::warn)
+                    << "The instrument read failed: " << answer.instruments_error;
+            }
         } else {
-            answer.message = describe(read.error());
+            answer.message = transport::describe(read.error());
         }
     } else {
         const auto* history = std::get_if<market_history_request>(&request);
@@ -287,8 +320,8 @@ void run_market_read(transport::session_link& link, const read_request& request,
             const bool unanswered = is_unanswered(read.error().code);
             silence().note(instance, unanswered, now_ns());
             answer.message = unanswered
-                ? unanswered_text(describe(read.error()))
-                : describe(read.error());
+                ? unanswered_text(transport::describe(read.error()))
+                : transport::describe(read.error());
         }
         if (read)
             silence().note(instance, false, now_ns());
@@ -297,9 +330,9 @@ void run_market_read(transport::session_link& link, const read_request& request,
 
     const auto report = report_market_read(request, answer);
     if (report.warn) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn) << report.text;
+        ORES_LOG_SEV(lg(), ores::logging::warn) << report.text;
     } else {
-        BOOST_LOG_SEV(lg(), ores::logging::info) << report.text;
+        ORES_LOG_SEV(lg(), ores::logging::info) << report.text;
     }
 }
 

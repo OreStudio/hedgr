@@ -27,8 +27,8 @@ set(files
     "session_link_tests.cpp"
     "session_service_tests.cpp"
     "store_lock_tests.cpp"
-    "term_curve_tests.cpp"
     "tick_silence_tests.cpp"
+    "tick_sink_tests.cpp"
 )
 
 # The headers are listed for the install and IDE targets.

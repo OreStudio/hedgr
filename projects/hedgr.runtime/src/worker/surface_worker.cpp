@@ -19,13 +19,15 @@
  */
 #include "hedgr.runtime/worker/surface_worker.hpp"
 
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <chrono>
 #include <utility>
 
 namespace hedgr::runtime::worker {
 
 namespace {
+
+namespace transport = hedgr::session::transport;
 
 /** @brief This worker's logger: what a surface read found, or why it could not. */
 [[nodiscard]] auto& lg() {
@@ -54,11 +56,11 @@ void run_surface_read(hedgr::session::transport::session_link& link,
         /*
          * The deployment's own sentence is the one an operator can act on: it
          * says whether nothing is published at that instant or whether the read
-         * was refused, and the two are different facts about the desk.
+         * was refused, and the two are different facts about the desk. The
+         * code's sentence says what to do, so both travel together.
          */
-        answer.message = surface.error().message.empty()
-            ? surface.error().detail : surface.error().message;
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        answer.message = transport::describe(surface.error());
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The surface of blueprint '" << request.blueprint_id
             << "' (" << request.label << ") could not be read: "
             << answer.message;
@@ -73,7 +75,7 @@ void run_surface_read(hedgr::session::transport::session_link& link,
     answer.surface_strikes = std::move(surface->strikes);
     answer.surface_values = std::move(surface->values);
 
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Surface '" << answer.curve_label << "' read: "
         << answer.surface_expiries.size() << " expiries by "
         << answer.surface_strikes.size() << " strikes, "

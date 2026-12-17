@@ -56,7 +56,7 @@ probe_service::probe_service(const model_state::instance_table& instances,
 
 std::optional<refusal>
 probe_service::do_probe_instance(const command::command& cmd) {
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Probe requested for '" << cmd.instance_id << "'";
     /*
      * Forcing a probe moves the deadline rather than starting the probe here:
@@ -271,7 +271,7 @@ void probe_service::apply_probe_result(const event::event& ev) {
     const bool answered = probe_answered(ev.reach, ev.ready);
     interval = next_probe_interval(interval, answered);
     if (!answered) {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Probe of '" << ev.instance_id << "' got no answer; next probe "
             << "in " << interval.count() / 1000 << " s (backing off, at most "
             << probe_cadence_max.count() / 1000 << " s)";

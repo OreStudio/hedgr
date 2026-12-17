@@ -48,16 +48,27 @@ struct fake_session_link final : session::transport::session_link {
     std::vector<client::currency_image> images;
     client::image_content image;
     session::transport::deployment_read deployment_read;
-    std::map<std::string, std::vector<session::transport::market_point>> tails;
     std::vector<session::transport::market_series_summary> catalogue;
     session::transport::market_series_read points_read;
     std::vector<hedgr::model::domain::market_provider_row> providers;
+    std::vector<hedgr::model::domain::market_feed_row> feeds;
+    std::vector<session::transport::watchable_feed> watchable_feeds;
+    std::optional<session::transport::session_error> watchable_feeds_error;
+    mutable std::atomic<int> feed_reads{0};
+    mutable std::atomic<int> list_feeds_calls{0};
+    /** @brief Subjects starting with this are refused; empty refuses none. */
+    std::string refused_subjects;
+    std::optional<session::transport::session_error> feeds_error;
+    mutable std::vector<std::pair<std::string, ores::nats::message_handler>>
+        subscribed;
+    std::vector<hedgr::model::domain::market_instrument> instruments;
+    hedgr::model::domain::rate_ladder ladder;
+    hedgr::model::domain::fx_montage montage;
     std::vector<hedgr::model::domain::published_curve> curve_heads;
     std::vector<session::transport::curve_instant> curve_sets;
     std::vector<session::transport::surface_blueprint> blueprints;
     session::transport::surface_grid surface;
     std::vector<session::transport::market_point> observations;
-    session::transport::series_evolution evolution;
 
     std::optional<session::transport::session_error> connect_error;
     std::optional<session::transport::session_error> resume_error;
@@ -67,15 +78,16 @@ struct fake_session_link final : session::transport::session_link {
     std::optional<session::transport::session_error> catalogue_error;
     std::optional<session::transport::session_error> points_error;
     std::optional<session::transport::session_error> providers_error;
+    std::optional<session::transport::session_error> instruments_error;
+    std::optional<session::transport::session_error> ladder_error;
+    std::optional<session::transport::session_error> montage_error;
     std::optional<session::transport::session_error> curves_error;
     std::optional<session::transport::session_error> curve_sets_error;
     std::optional<session::transport::session_error> blueprints_error;
     std::optional<session::transport::session_error> surface_error;
     std::optional<session::transport::session_error> observations_error;
-    std::optional<session::transport::session_error> evolution_error;
     std::optional<session::transport::session_error> image_error;
     std::optional<session::transport::session_error> deployment_error;
-    std::optional<session::transport::session_error> tail_error;
     std::optional<session::transport::session_error> authenticate_error;
     std::optional<session::transport::session_error> refresh_error;
     std::optional<session::transport::session_error> logout_error;
@@ -100,7 +112,6 @@ struct fake_session_link final : session::transport::session_link {
     mutable int crm_calls = 0;
     mutable int names_calls = 0;
     mutable int image_calls = 0;
-    mutable int tail_calls = 0;
     mutable std::atomic<int> pings{0};
     bool connected = false;
     bool authenticated = false;
@@ -158,10 +169,33 @@ struct fake_session_link final : session::transport::session_link {
         return {};
     }
 
-    [[nodiscard]] ores::nats::service::subscription subscribe(
-        std::string_view,
-        ores::nats::message_handler) const override {
-        throw std::logic_error("the fake link cannot subscribe");
+    /*
+     * A subscription here is a handler kept by subject, so a test delivers a
+     * message by calling it. The handle releases nothing.
+     */
+    [[nodiscard]] session::transport::subscription_handle subscribe(
+        std::string_view subject,
+        ores::nats::message_handler handler) const override {
+        if (!refused_subjects.empty() && subject.starts_with(refused_subjects))
+            throw std::runtime_error("the broker refused the subject");
+        subscribed.emplace_back(std::string{subject}, std::move(handler));
+        return std::make_shared<int>(0);
+    }
+
+    /** @brief Delivers @p msg to every subscription on @p subject. */
+    void deliver(std::string_view subject, ores::nats::message msg) const {
+        for (const auto& [held, handler] : subscribed)
+            if (held == subject)
+                handler(msg);
+    }
+
+    [[nodiscard]] session::transport::result<
+        std::vector<session::transport::watchable_feed>>
+    list_watchable_feeds() const override {
+        ++feed_reads;
+        if (watchable_feeds_error)
+            return std::unexpected(*watchable_feeds_error);
+        return watchable_feeds;
     }
 
     [[nodiscard]] session::transport::result<
@@ -263,20 +297,6 @@ struct fake_session_link final : session::transport::session_link {
     }
 
     [[nodiscard]] session::transport::result<
-        session::transport::market_series_read>
-    market_series_tail(std::string_view series_id,
-        std::size_t) const override {
-        ++tail_calls;
-        if (tail_error)
-            return std::unexpected(*tail_error);
-        session::transport::market_series_read read;
-        if (const auto found = tails.find(std::string{series_id});
-            found != tails.end())
-            read.points = found->second;
-        return read;
-    }
-
-    [[nodiscard]] session::transport::result<
         std::vector<session::transport::market_series_summary>>
     market_series() const override {
         if (catalogue_error)
@@ -313,6 +333,40 @@ struct fake_session_link final : session::transport::session_link {
     }
 
     [[nodiscard]] session::transport::result<
+        std::vector<hedgr::model::domain::market_feed_row>>
+    list_feeds() const override {
+        ++list_feeds_calls;
+        if (feeds_error)
+            return std::unexpected(*feeds_error);
+        return feeds;
+    }
+
+    [[nodiscard]] session::transport::result<
+        std::vector<hedgr::model::domain::market_instrument>>
+    list_instruments(
+        const hedgr::model::domain::instrument_filter&) const override {
+        if (instruments_error)
+            return std::unexpected(*instruments_error);
+        return instruments;
+    }
+
+    [[nodiscard]] session::transport::result<hedgr::model::domain::rate_ladder>
+    rate_ladder(std::string_view, std::string_view, std::string_view,
+        const std::vector<std::string>&, std::int64_t) const override {
+        if (ladder_error)
+            return std::unexpected(*ladder_error);
+        return ladder;
+    }
+
+    [[nodiscard]] session::transport::result<hedgr::model::domain::fx_montage>
+    fx_montage(std::string_view, const std::vector<std::string>&,
+        std::int64_t) const override {
+        if (montage_error)
+            return std::unexpected(*montage_error);
+        return montage;
+    }
+
+    [[nodiscard]] session::transport::result<
         std::vector<hedgr::model::domain::published_curve>>
     published_curves(std::uint32_t) const override {
         if (curves_error)
@@ -342,16 +396,6 @@ struct fake_session_link final : session::transport::session_link {
         if (surface_error)
             return std::unexpected(*surface_error);
         return surface;
-    }
-
-    [[nodiscard]] session::transport::result<
-        session::transport::series_evolution>
-    market_series_evolution(std::string_view,
-        const hedgr::model::domain::market_series_identity&, std::int64_t,
-        std::int64_t) const override {
-        if (evolution_error)
-            return std::unexpected(*evolution_error);
-        return evolution;
     }
 };
 

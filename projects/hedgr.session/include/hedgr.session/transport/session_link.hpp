@@ -31,6 +31,9 @@
 
 namespace hedgr::session::transport {
 
+/** @brief A live subscription, released when the last copy goes. */
+using subscription_handle = std::shared_ptr<void>;
+
 /**
  * @brief The calls a worker makes on one deployment connection.
  *
@@ -115,10 +118,21 @@ public:
     /** @brief What the instance last answered about this session. */
     [[nodiscard]] virtual const session_account& account() const = 0;
 
-    /** @brief Subscribes to @p subject, replacing any previous one. */
-    [[nodiscard]] virtual ores::nats::service::subscription subscribe(
+    /**
+     * @brief Subscribes to @p subject for as long as the returned handle lives.
+     *
+     * Each call is its own subscription; one does not replace another. The
+     * handle owns what it watches and releases it when the last copy goes,
+     * draining a handler that is running. It is opaque, rather than the NATS
+     * type, so that a link with no broker behind it can hand one out too.
+     */
+    [[nodiscard]] virtual subscription_handle subscribe(
         std::string_view subject,
         ores::nats::message_handler handler) const = 0;
+
+    /** @brief The feeds whose live ticks the session's party may watch. */
+    [[nodiscard]] virtual result<std::vector<watchable_feed>>
+    list_watchable_feeds() const = 0;
 
     /** @brief Every configured CRM rate for a party, in one batch call. */
     [[nodiscard]] virtual result<std::vector<session_client::crm_rate>>
@@ -143,10 +157,6 @@ public:
 
     /** @brief The deployment's tenant counts and roster. */
     [[nodiscard]] virtual result<deployment_read> deployment() const = 0;
-
-    /** @brief At least @p count of a series' newest ticks. */
-    [[nodiscard]] virtual result<market_series_read> market_series_tail(
-        std::string_view series_id, std::size_t count) const = 0;
 
     /** @brief The series this login may plot. */
     [[nodiscard]] virtual result<std::vector<market_series_summary>>
@@ -176,6 +186,42 @@ public:
         std::vector<hedgr::model::domain::market_provider_row>>
     list_providers() const = 0;
 
+    /** @brief Every feed, with the provider whose ids it carries. */
+    [[nodiscard]] virtual result<
+        std::vector<hedgr::model::domain::market_feed_row>>
+    list_feeds() const = 0;
+
+    /**
+     * @brief The instrument catalogue this session may see.
+     *
+     * The deployment's grouping of series into the things a person reads, with
+     * the filter applied there rather than here.
+     */
+    [[nodiscard]] virtual result<
+        std::vector<hedgr::model::domain::market_instrument>>
+    list_instruments(
+        const hedgr::model::domain::instrument_filter& filter) const = 0;
+
+    /**
+     * @brief One currency's rate ladder, across the providers quoting it.
+     *
+     * The rungs arrive in maturity order with the deployment's own dates and
+     * year fractions, and the conventions the numbers rest on travel with them.
+     */
+    [[nodiscard]] virtual result<hedgr::model::domain::rate_ladder> rate_ladder(
+        std::string_view currency, std::string_view instrument_type,
+        std::string_view forward_start,
+        const std::vector<std::string>& providers,
+        std::int64_t as_of_ns) const = 0;
+
+    /**
+     * @brief One base currency's crosses, with the instant the moves are from.
+     */
+    [[nodiscard]] virtual result<hedgr::model::domain::fx_montage> fx_montage(
+        std::string_view base_currency,
+        const std::vector<std::string>& providers,
+        std::int64_t as_of_ns) const = 0;
+
     /** @brief The curves the deployment publishes for this session's party. */
     [[nodiscard]] virtual result<
         std::vector<hedgr::model::domain::published_curve>>
@@ -193,15 +239,6 @@ public:
     /** @brief One blueprint's newest surface published at or before an instant. */
     [[nodiscard]] virtual result<surface_grid> published_fx_vol_surface(
         std::string_view blueprint_id, std::int64_t as_of_ns) const = 0;
-
-    /**
-     * @brief A composite object as instants by nodes: the deployment's own
-     * statement of the object's shape.
-     */
-    [[nodiscard]] virtual result<series_evolution> market_series_evolution(
-        std::string_view series_id,
-        const hedgr::model::domain::market_series_identity& identity,
-        std::int64_t from_ns, std::int64_t to_ns) const = 0;
 };
 
 /** @brief Forwards each call to a client it does not own. */
@@ -265,10 +302,16 @@ public:
         return client_.account();
     }
 
-    [[nodiscard]] ores::nats::service::subscription subscribe(
+    [[nodiscard]] subscription_handle subscribe(
         std::string_view subject,
         ores::nats::message_handler handler) const override {
-        return client_.subscribe(subject, std::move(handler));
+        return std::make_shared<ores::nats::service::subscription>(
+            client_.subscribe(subject, std::move(handler)));
+    }
+
+    [[nodiscard]] result<std::vector<watchable_feed>>
+    list_watchable_feeds() const override {
+        return client_.list_watchable_feeds();
     }
 
     [[nodiscard]] result<std::vector<session_client::crm_rate>> crm_rates(
@@ -301,11 +344,6 @@ public:
         return client_.deployment();
     }
 
-    [[nodiscard]] result<market_series_read> market_series_tail(
-        std::string_view series_id, std::size_t count) const override {
-        return client_.market_series_tail(series_id, count);
-    }
-
     [[nodiscard]] result<std::vector<market_series_summary>> market_series()
         const override {
         return client_.market_series();
@@ -332,6 +370,34 @@ public:
         return client_.list_providers();
     }
 
+    [[nodiscard]] result<
+        std::vector<hedgr::model::domain::market_feed_row>>
+    list_feeds() const override {
+        return client_.list_feeds();
+    }
+
+    [[nodiscard]] result<std::vector<hedgr::model::domain::market_instrument>>
+    list_instruments(
+        const hedgr::model::domain::instrument_filter& filter) const override {
+        return client_.list_instruments(filter);
+    }
+
+    [[nodiscard]] result<hedgr::model::domain::rate_ladder> rate_ladder(
+        std::string_view currency, std::string_view instrument_type,
+        std::string_view forward_start,
+        const std::vector<std::string>& providers,
+        std::int64_t as_of_ns) const override {
+        return client_.rate_ladder(currency, instrument_type, forward_start,
+            providers, as_of_ns);
+    }
+
+    [[nodiscard]] result<hedgr::model::domain::fx_montage> fx_montage(
+        std::string_view base_currency,
+        const std::vector<std::string>& providers,
+        std::int64_t as_of_ns) const override {
+        return client_.fx_montage(base_currency, providers, as_of_ns);
+    }
+
     [[nodiscard]] result<std::vector<hedgr::model::domain::published_curve>>
     published_curves(std::uint32_t limit) const override {
         return client_.published_curves(limit);
@@ -352,14 +418,6 @@ public:
         std::string_view blueprint_id,
         std::int64_t as_of_ns) const override {
         return client_.published_fx_vol_surface(blueprint_id, as_of_ns);
-    }
-
-    [[nodiscard]] result<series_evolution> market_series_evolution(
-        std::string_view series_id,
-        const hedgr::model::domain::market_series_identity& identity,
-        std::int64_t from_ns, std::int64_t to_ns) const override {
-        return client_.market_series_evolution(series_id, identity, from_ns,
-            to_ns);
     }
 
 private:

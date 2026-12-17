@@ -23,7 +23,7 @@
 #include <vector>
 #include <string>
 #include <ostream>
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 
 namespace hedgr::imgui::app {
 

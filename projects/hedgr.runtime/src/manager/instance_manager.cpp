@@ -28,7 +28,7 @@
 #include "hedgr.session/transport/session_options.hpp"
 #include "hedgr.store/crypto/secret_box.hpp"
 #include "hedgr.store/sqlite/error.hpp"
-#include "ores.logging/boost_severity.hpp"
+#include "ores.logging/logger.hpp"
 #include "support.hpp"
 #include <algorithm>
 #include <boost/asio/co_spawn.hpp>
@@ -36,7 +36,6 @@
 #include <boost/asio/post.hpp>
 #include <boost/asio/this_coro.hpp>
 #include <boost/asio/use_awaitable.hpp>
-#include <boost/log/sources/severity_feature.hpp>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -119,7 +118,7 @@ void instance_manager::raise(model_state::condition_key key,
      * logged here, where every refusal passes, with the subject it is about: the
      * strip is the alarm and the log is the record.
      */
-    BOOST_LOG_SEV(lg(), ores::logging::warn)
+    ORES_LOG_SEV(lg(), ores::logging::warn)
         << "Condition raised (" << model_state::to_string(key.source) << " '"
         << key.subject << "'): " << message;
     conditions_.raise(std::move(key), model_state::condition_severity::error,
@@ -130,7 +129,7 @@ void instance_manager::stop() noexcept {
     if (!started_ && session_service_.size() == 0 && probe_service_.idle())
         return;
 
-    BOOST_LOG_SEV(lg(), ores::logging::info) << "Stopping the runtime";
+    ORES_LOG_SEV(lg(), ores::logging::info) << "Stopping the runtime";
 
     catalogue_rereads_.clear();
     market_feed_.cancel();
@@ -181,7 +180,7 @@ instance_manager::start(const std::filesystem::path& database_path,
         return std::unexpected(startup_failure_);
     }
     database_ = std::make_unique<sqlite::database>(std::move(opened).value());
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Opened the store at " << database_path.string();
 
     if (auto applied = database_->apply_schema(); !applied) {
@@ -261,7 +260,7 @@ instance_manager::start(const std::filesystem::path& database_path,
     }
 
     started_ = true;
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Runtime ready with " << catalogue_.instances().size() << " instances and "
         << catalogue_.accounts().size() << " accounts";
     return {};
@@ -354,7 +353,7 @@ void instance_manager::handle(command::command& cmd) {
 
     const auto command_level = cmd.kind == command::command_kind::select_party
         ? ores::logging::info : ores::logging::debug;
-    BOOST_LOG_SEV(lg(), command_level)
+    ORES_LOG_SEV(lg(), command_level)
         << "Command: " << hedgr::model::command::to_string(cmd.kind)
         << (cmd.instance_id.empty() ? std::string{}
                                     : std::format(" instance '{}'", cmd.instance_id))
@@ -393,6 +392,20 @@ void instance_manager::handle(command::command& cmd) {
         break;
     case command::command_kind::load_vol_surface:
         read_service_.load_vol_surface(cmd);
+        break;
+    case command::command_kind::configure_rate_ladder:
+        /*
+         * The window's state is written first: the read is filed under the
+         * ladder the window now shows, and a refresh that arrives while it is
+         * out reads the same one rather than the ladder it replaced.
+         */
+        if (window_service_.configure_rate_ladder(cmd)) {
+            if (window_service_.has_store()) {
+                if (auto refused = window_service_.save_window(cmd.window_id))
+                    raise(std::move(refused->key), std::move(refused->message));
+            }
+            read_service_.load_rate_ladder(cmd);
+        }
         break;
     case command::command_kind::disconnect_session:
         complete_session(session_service_.disconnect(cmd));
@@ -594,7 +607,7 @@ void instance_manager::complete_session(service::session_effect effect) {
             conditions_.clear(change.key);
             continue;
         }
-        BOOST_LOG_SEV(lg(), change.severity
+        ORES_LOG_SEV(lg(), change.severity
                 == model_state::condition_severity::warning
             ? ores::logging::warn : ores::logging::error)
             << "Condition (" << model_state::to_string(change.key.source)

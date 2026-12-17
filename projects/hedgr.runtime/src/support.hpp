@@ -22,9 +22,7 @@
 
 #include "hedgr.model/state/tables.hpp"
 #include "hedgr.store/sqlite/error.hpp"
-#include "ores.logging/boost_severity.hpp"
-#include "ores.logging/make_logger.hpp"
-#include <boost/log/sources/severity_feature.hpp>
+#include "ores.logging/logger.hpp"
 #include <chrono>
 #include <cstdint>
 #include <format>
@@ -101,7 +99,7 @@ live_indices(const model_state::slab& layout) {
     const sqlite::store_error& error) {
     const auto message = std::format("{}: {} ({})", what, error.message,
         sqlite::to_string(error.code));
-    BOOST_LOG_SEV(lg(), ores::logging::error) << "Store failure: " << message;
+    ORES_LOG_SEV(lg(), ores::logging::error) << "Store failure: " << message;
     return message;
 }
 

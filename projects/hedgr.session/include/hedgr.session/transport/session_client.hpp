@@ -401,6 +401,24 @@ struct surface_grid final {
     std::vector<double> values;
 };
 
+/**
+ * @brief A feed whose live ticks the session's party may watch.
+ *
+ * A tick travels once on its feed's subject, which names no tenant or party, so
+ * the deployment says which feeds a party may watch and the client subscribes
+ * to those.
+ */
+struct watchable_feed final {
+    /** @brief The provider the feed delivers for. */
+    std::string provider_code;
+
+    /** @brief The feed's id, as its tick subject spells it. */
+    std::string feed_id;
+
+    /** @brief The deployment's rank among a provider's feeds; lowest first. */
+    int precedence = 1000;
+};
+
 class HEDGR_SESSION_EXPORT session_client final {
 public:
     /**
@@ -733,6 +751,71 @@ public:
         std::int64_t from_ns, std::int64_t to_ns) const;
 
     /**
+     * @brief Reads one base currency's crosses at an as-of.
+     *
+     * A montage is for the base, not for the pair's spelling, so a pair whose
+     * base is on the quote side is included. The change and the day's range are
+     * the deployment's, measured from an instant it states once for the whole
+     * answer: a trading day starts when the session says it does.
+     *
+     * @param base_currency the base the crosses are for.
+     * @param providers the providers to quote, or empty for every one.
+     * @param as_of_ns the instant to answer for, or zero for the clock's now.
+     * @pre the session is authenticated.
+     */
+    [[nodiscard]] result<hedgr::model::domain::fx_montage> fx_montage(
+        std::string_view base_currency,
+        const std::vector<std::string>& providers = {},
+        std::int64_t as_of_ns = 0) const;
+
+    /**
+     * @brief Reads one currency's rate ladder, across the providers quoting it.
+     *
+     * A ladder is one shape read across its term axis, so the deployment answers
+     * its rungs already in maturity order with each rung's date and year
+     * fraction computed. The calendar, the day count and the tenor convention
+     * are the deployment's facts, and they travel with the rungs rather than
+     * being assumed here.
+     *
+     * @param currency the currency the ladder is quoted in.
+     * @param instrument_type the schema's instrument type, for example ir_swap.
+     * @param forward_start the forward start wanted, or empty for spot.
+     * @param providers the providers to quote, or empty for every one.
+     * @param as_of_ns the instant to answer for, or zero for the clock's now.
+     * @pre the session is authenticated.
+     */
+    [[nodiscard]] result<hedgr::model::domain::rate_ladder> rate_ladder(
+        std::string_view currency, std::string_view instrument_type,
+        std::string_view forward_start,
+        const std::vector<std::string>& providers = {},
+        std::int64_t as_of_ns = 0) const;
+
+    /**
+     * @brief Reads the instrument catalogue this session may see.
+     *
+     * An instrument is the deployment's own grouping of series into the thing a
+     * person reads: a curve is one entry rather than one per pillar, a pair is
+     * one entry with no axes. The grouping, the naming, the ordering and the
+     * staleness verdict all arrive decided, so nothing above this layer decides
+     * what belongs together.
+     *
+     * The filter is applied by the deployment, not here, so a search is one read
+     * of the catalogue rather than a scan of a cached list. The pages are read
+     * until the deployment's own total is reached, because a truncated
+     * catalogue is an instrument a search never finds.
+     *
+     * @param filter what to narrow to, all empty for the whole catalogue.
+     * @param page_size the rows to ask for at a time.
+     * @pre the session is authenticated.
+     * @return the instruments in the server's order, or why they could not be
+     *         read.
+     */
+    [[nodiscard]] result<std::vector<hedgr::model::domain::market_instrument>>
+    list_instruments(
+        const hedgr::model::domain::instrument_filter& filter = {},
+        std::uint32_t page_size = 500) const;
+
+    /**
      * @brief Reads every market data provider and its kind.
      *
      * Pages `marketdata.v1.providers.list` until the deployment's total is
@@ -745,6 +828,32 @@ public:
      */
     [[nodiscard]] result<std::vector<hedgr::model::domain::market_provider_row>>
     list_providers() const;
+
+    /**
+     * @brief Reads every feed, with the provider whose ids it carries.
+     *
+     * Pages `marketdata.v1.feeds.list` until the deployment's total is reached.
+     * A tick names the producer that observed it, and a series belongs to a
+     * provider, so this is the join that tells one publisher's ticks from
+     * another's on a datum URI both of them write to.
+     *
+     * @pre the session is authenticated.
+     * @return the feeds, or why they could not be read.
+     */
+    [[nodiscard]] result<std::vector<hedgr::model::domain::market_feed_row>>
+    list_feeds() const;
+
+    /**
+     * @brief Reads the feeds the session's party may watch on a screen.
+     *
+     * Asks `marketdata.v1.ops.list_watchable_feeds` for display use. The broker
+     * checks no tick subject, so this answer is what bounds the subscriptions.
+     *
+     * @pre the session is authenticated.
+     * @return the feeds, or why they could not be read.
+     */
+    [[nodiscard]] result<std::vector<watchable_feed>>
+    list_watchable_feeds() const;
 
     /**
      * @brief Reads the ticks of one span of one series, in one call.
@@ -784,17 +893,6 @@ public:
     market_series_points(std::string_view series_id,
         const hedgr::model::domain::market_series_identity& identity = {},
         std::chrono::milliseconds timeout = {}) const;
-
-    /**
-     * @brief Reads at least @p count of a series' newest ticks, if it has them.
-     *
-     * Starts at a minute and widens, see @c read_newest_ticks, so a read that
-     * repeats on a cadence stays small. The read may hold more than @p count.
-     *
-     * @pre the session is authenticated.
-     */
-    [[nodiscard]] result<market_series_read>
-    market_series_tail(std::string_view series_id, std::size_t count) const;
 
     /**
      * @brief One series' ticks from @p from_ns up to @p to_ns.

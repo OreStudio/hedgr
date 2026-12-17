@@ -28,7 +28,6 @@
 #include <expected>
 #include <optional>
 #include <string>
-#include <vector>
 #include <string_view>
 #include <variant>
 
@@ -73,10 +72,12 @@ enum class window_kind : std::uint8_t {
     mini_plot = 10,
     /** @brief One published volatility surface, as a grid over two axes. */
     vol_surface = 11,
+    /** @brief One currency's rate ladder: rungs by maturity, providers as columns. */
+    rate_ladder = 12,
 };
 
 /** @brief The number of window kinds, for indexing the renderer table. */
-inline constexpr std::size_t window_kind_count = 12;
+inline constexpr std::size_t window_kind_count = 13;
 
 /** @brief The canonical text of a kind, as stored in the local database. */
 [[nodiscard]] HEDGR_MODEL_EXPORT std::string_view
@@ -151,15 +152,8 @@ struct term_structure_state final {
     /** @brief The curve's name, shown in the title. */
     std::string label;
 
-    /** @brief The curve identity: the series URI without its tenor. */
+    /** @brief The key the deployment publishes the curve under. */
     std::string curve_key;
-
-    /** @brief Member series keys, in tenor order. */
-    std::vector<std::string> member_ids;
-
-    /** @brief Member tenors, index for index with member_ids. Empty for a
-     *  composite curve, whose terms are read from its observations. */
-    std::vector<std::string> member_tenors;
 };
 
 /** @brief State of a cross-rates matrix window. */
@@ -189,6 +183,28 @@ struct vol_surface_state final {
     /** @brief The pair's base and quote currencies. */
     std::string base_currency;
     std::string quote_currency;
+};
+
+/**
+ * @brief State of one currency's rate ladder window.
+ *
+ * A ladder is named by the three facts that make it one ladder rather than
+ * another: the currency, the instrument type and the forward start. They are
+ * stored because a restored window has to read the same ladder it was showing,
+ * and there is nobody to ask which one that was.
+ */
+struct rate_ladder_state final {
+    /** @brief The name shown in the title, for example "AUD swaps". */
+    std::string label;
+
+    /** @brief The currency the ladder is quoted in. */
+    std::string currency;
+
+    /** @brief The schema's instrument type, for example ir_swap. */
+    std::string instrument_type;
+
+    /** @brief The forward start it is struck at, or empty for spot. */
+    std::string forward_start;
 };
 
 /** @brief State of a grid window. */
@@ -262,7 +278,7 @@ struct command_centre_state final {
 using window_state = std::variant<chart_state, grid_state, notice_state,
     accounts_state, workspace_state, command_centre_state,
     series_browser_state, term_structure_state, crm_matrix_state,
-    mini_plot_state, vol_surface_state>;
+    mini_plot_state, vol_surface_state, rate_ladder_state>;
 
 /**
  * @brief The persisted description of a window.

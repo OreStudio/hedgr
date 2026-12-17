@@ -34,7 +34,7 @@
 #include "hedgr.ui/widget/panels.hpp"
 #include "hedgr.ui/widget/status_foot.hpp"
 #include "hedgr.ui/widget/view_state.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include "imgui.h"
 #include <algorithm>
 #include <cfloat>
@@ -812,7 +812,7 @@ void accounts_window_actions(const render_input& input,
      */
     if (hedgr::ui::render::sign_in_needs_password(input.store_lock,
             row->has_credential)) {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Asking for a password for '" << row->principal << "' on '"
             << row->instance_id
             << "' (no stored credential or the store is closed)";
@@ -820,7 +820,7 @@ void accounts_window_actions(const render_input& input,
         return;
     }
 
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Signing in '" << row->principal << "' on '" << row->instance_id
         << "' with the stored credential";
 

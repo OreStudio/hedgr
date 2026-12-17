@@ -90,11 +90,12 @@ std::vector<series_point> newest(const std::vector<series_point>& all,
 }
 
 market_series_row row(std::string id, std::string uri = {},
-    std::string party = {}) {
+    std::string party = {}, std::string provider = {}) {
     market_series_row r;
     r.id = std::move(id);
     r.uri = std::move(uri);
     r.party_id = std::move(party);
+    r.provider_code = std::move(provider);
     return r;
 }
 
@@ -413,7 +414,7 @@ TEST_CASE("a catalogue refreshes held rows and keeps their rings",
     const auto stamp = table.version(held);
 
     table.apply_catalogue(instance_id, account_id,
-        {row("s-1", "uri-1", "party-1"), row("s-2", "uri-2"),
+        {row("s-1", "uri-1", "party-1", "bloomberg"), row("s-2", "uri-2"),
          row("s-3", "uri-3")});
     const auto* first = table.catalogue(instance_id, account_id);
     REQUIRE(first != nullptr);
@@ -424,6 +425,12 @@ TEST_CASE("a catalogue refreshes held rows and keeps their rings",
     CHECK(first->row_of("s-9") == nullptr);
     CHECK(table.info(held)->uri == "uri-1");
     CHECK(table.info(held)->party_id == "party-1");
+    /*
+     * The provider reaches the row because live ticks are routed by it: one
+     * datum URI carries every producer's values, and only the provider says
+     * which of them belong to this series.
+     */
+    CHECK(table.info(held)->provider_code == "bloomberg");
     CHECK(table.info(held)->listed);
     CHECK(table.version(held) == stamp);
     CHECK(table.size() == 2);

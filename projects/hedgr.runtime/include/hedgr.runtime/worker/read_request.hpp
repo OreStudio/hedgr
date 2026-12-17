@@ -85,39 +85,19 @@ struct surface_request final {
     std::int64_t as_of_ns = 0;
 };
 
-/** @brief One curve, either published or assembled from its tenors' ticks. */
+/**
+ * @brief One curve the deployment publishes.
+ *
+ * A published curve is one object the deployment calibrates and states at an
+ * instant, read in a call of its own, so the key that names it is all the read
+ * needs.
+ */
 struct curve_request final {
-    /** @brief The curve's key: a published series, or the tick curve's. */
+    /** @brief The key the deployment publishes the curve under. */
     std::string key;
 
     /** @brief The curve's label, for the event and its log line. */
     std::string label;
-
-    /**
-     * @brief Whether the deployment publishes this curve.
-     *
-     * A published curve is one object the deployment calibrates and states at
-     * an instant, read in a call of its own. Everything else is assembled from
-     * the ticks of one series per tenor, which is the older source and is read
-     * while a deployment publishes nothing for the curve.
-     */
-    bool published = false;
-
-    /** @brief The series of each tenor, in the order the table shows them. */
-    std::vector<std::string> member_ids;
-
-    /** @brief The tenor each member is plotted under. */
-    std::vector<std::string> member_tenors;
-
-    /**
-     * @brief The typed identity of a member whose ladder is its own shape.
-     *
-     * A member with no tenor of its own is one series that carries the whole
-     * ladder. The deployment states that shape: the evolution read declares the
-     * object's axes and every node on them, then one value per node per instant,
-     * which is the term structure itself. Empty for the other kind of member.
-     */
-    hedgr::model::domain::market_series_identity member_identity;
 };
 
 /** @brief The series the deployment publishes, and their providers. */
@@ -155,6 +135,27 @@ struct market_history_request final {
 };
 
 /**
+ * @brief One currency's rate ladder: its rungs and the facts they rest on.
+ *
+ * The three facts that name a ladder travel together because they are what the
+ * deployment resolves it by, and the window then states exactly the ladder it
+ * opened rather than looking it up again.
+ */
+struct rate_ladder_request final {
+    /** @brief The currency the ladder is quoted in. */
+    std::string currency;
+
+    /** @brief The schema's instrument type, for example ir_swap. */
+    std::string instrument_type;
+
+    /** @brief The forward start wanted, or empty for spot. */
+    std::string forward_start;
+
+    /** @brief The key the model holds the answer under. */
+    std::string key;
+};
+
+/**
  * @brief One read a session asks for, carrying every input it needs.
  *
  * A read used to be a closure built at the call site, which made the request
@@ -169,7 +170,7 @@ struct market_history_request final {
 using read_request = std::variant<image_request, image_map_request,
     crm_names_request, crm_rates_request, deployment_request, curve_request,
     surface_request, catalogue_request, market_points_request,
-    market_history_request>;
+    market_history_request, rate_ladder_request>;
 
 /**
  * @brief The event a request will answer with, before the read runs.

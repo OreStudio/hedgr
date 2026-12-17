@@ -24,7 +24,7 @@
 #include "hedgr.ui/render/panels.hpp"
 #include "hedgr.ui/theme/theme.hpp"
 #include "imgui.h"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <algorithm>
 #include <format>
 #include <optional>
@@ -76,7 +76,7 @@ void offer_to_first(const render_input& input, party_prompt_state& state) {
 
         state.instance_id = std::string{instance_id};
         state.account_id = std::string{account_id};
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Asking account '" << account_id << "' on '" << instance_id
             << "' which party to act as: the login holds "
             << model::event::party_count(input.sessions.parties(session))
@@ -188,7 +188,7 @@ void draw_party_prompt(const render_input& input, party_prompt_state& state) {
 
     if (chosen) {
         auto request = party_choice_command(state, *chosen);
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Sign-in for account '" << state.account_id
             << "' asked to act as party '" << request.party_id << "' ("
             << state.parties.name(*chosen) << ")";

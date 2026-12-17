@@ -31,17 +31,19 @@
 #include "hedgr.ui/widget/status_foot.hpp"
 #include "hedgr.ui/widget/view_state.hpp"
 #include "imgui.h"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include "implot.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <span>
-#include <vector>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -51,117 +53,118 @@ namespace theme = hedgr::ui::theme;
 
 using hedgr::model::command::command;
 using hedgr::model::command::command_kind;
+using hedgr::ui::render::opening_source_of;
 using hedgr::ui::render::render_input;
 using hedgr::ui::render::window_ui_state;
 
-/** @brief This file's logger: which rungs a curve opens with, and why. */
+/** @brief This file's logger: which instrument a row opened, and by what. */
 [[nodiscard]] auto& lg() {
     using namespace ores::logging;
     static auto instance = make_logger("hedgr.ui.render.series_browser");
     return instance;
 }
 
-float draw_series_row(std::string_view label, float extra_indent,
-    ImTextureID base_texture, ImTextureID quote_texture) {
-    const ImVec2 rect_min = ImGui::GetItemRectMin();
-    const ImVec2 rect_size = ImGui::GetItemRectSize();
-    const auto draw = ImGui::GetWindowDrawList();
-    float x = rect_min.x + 4.0f + extra_indent;
+/**
+ * @brief One row's flags and name, drawn inside the cell the cursor is in.
+ *
+ * The name used to be drawn on the raw draw list, positioned from the rectangle
+ * of a selectable that spans the whole row. That rectangle begins in the first
+ * column, so every glyph was placed to the left of the Instrument cell's clip
+ * rectangle and clipped away: the column drew nothing at all, and what did show
+ * on an earlier frame was the tail of a name that happened to reach past the
+ * clip. Drawing through ImGui at the cell's own cursor keeps the text inside the
+ * cell - and makes it text the frame's log buffer records, so a test can assert
+ * a name was drawn rather than that some pixels moved.
+ */
+void draw_row_name(std::string_view name, ImTextureID base_texture,
+    ImTextureID quote_texture) {
     const float flag_h = ImGui::GetTextLineHeight();
-    const float flag_y = rect_min.y + (rect_size.y - flag_h) * 0.5f;
-    const float flags_width = hedgr::ui::widget::draw_flag_pair(draw,
-        ImVec2(x, flag_y), flag_h, base_texture, quote_texture);
-    x += flags_width > 0.0f ? flags_width + 4.0f : 4.0f;
-    const float text_y =
-        rect_min.y + (rect_size.y - ImGui::GetTextLineHeight()) * 0.5f;
-    draw->AddText(ImVec2(x, text_y), ImGui::GetColorU32(ImGuiCol_Text),
-        label.data(), label.data() + label.size());
-    return x + ImGui::CalcTextSize(label.data(),
-        label.data() + label.size()).x;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float flags_width = hedgr::ui::widget::draw_flag_pair(
+        ImGui::GetWindowDrawList(), at, flag_h, base_texture, quote_texture);
+    if (flags_width > 0.0f) {
+        ImGui::Dummy(ImVec2(flags_width, flag_h));
+        ImGui::SameLine(0.0f, 4.0f);
+    }
+    ImGui::TextUnformatted(name.data(), name.data() + name.size());
 }
 
-/** @brief Whether @p text holds @p needle, ignoring case and an empty needle. */
-[[nodiscard]] bool contains_folded(std::string_view text,
-    std::string_view needle) {
-    if (needle.empty())
-        return true;
-    const auto lower = [](char character) {
-        return static_cast<char>(
-            std::tolower(static_cast<unsigned char>(character)));
-    };
-    for (std::size_t i = 0; i + needle.size() <= text.size(); ++i) {
-        bool match = true;
-        for (std::size_t j = 0; j < needle.size(); ++j) {
-            if (lower(text[i + j]) != lower(needle[j])) {
-                match = false;
-                break;
-            }
-        }
-        if (match)
-            return true;
-    }
-    return false;
+/**
+ * @brief The currencies an instrument names, for the flags beside its name.
+ *
+ * The deployment's own fields, not a reading of its name: a pair carries a base
+ * and a quote, a rate carries the currency it is quoted in. A quote equal to the
+ * base is not a pair and draws one flag rather than the same flag twice.
+ */
+[[nodiscard]] hedgr::ui::widget::currency_pair currencies_of_instrument(
+    const domain::market_instrument& instrument) {
+    hedgr::ui::widget::currency_pair pair;
+    pair.base = instrument.base_currency.empty() ? instrument.currency
+                                                 : instrument.base_currency;
+    pair.quote = instrument.quote_currency;
+    if (pair.quote == pair.base)
+        pair.quote.clear();
+    return pair;
+}
+
+/**
+ * @brief The source an instrument is opened through, or nullptr.
+ *
+ * The choice itself lives with the browser's other selection rules; this only
+ * turns the chosen series back into the source the caller draws.
+ */
+[[nodiscard]] const domain::instrument_source* opening_source(
+    const domain::market_instrument& instrument) {
+    const auto series = opening_source_of(instrument);
+    if (series.empty())
+        return nullptr;
+    for (const auto& source : instrument.sources)
+        if (source.series_id == series)
+            return &source;
+    return nullptr;
+}
+
+/**
+ * @brief The row's flat icon that opens its mini plot, true when pressed.
+ *
+ * A button with no vertical frame padding. The padding is what a frame adds
+ * around its text, and in a table cell it is what sets the row's height: a row
+ * of ordinary text was as tall as a button because this icon sat in it. Removing
+ * only the vertical padding keeps the button's hit area - which is the whole
+ * point of it - and lets the row be as tall as its text.
+ */
+bool mini_plot_button(std::string_view what) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text,
+        ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3.0f, 0.0f));
+    const bool pressed = ImGui::SmallButton(icon::dashboard);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+    ImGui::SetItemTooltip("%s", what.data());
+    return pressed;
+}
+
+/**
+ * @brief The kind an instrument is, upper-cased for its badge.
+ *
+ * A stack buffer rather than a string: a badge is drawn for every visible row
+ * on every frame, and a frame that allocates per row is a frame that stutters
+ * with the scroll.
+ */
+[[nodiscard]] const char* kind_badge(std::string_view kind,
+    std::array<char, 16>& buffer) {
+    const auto count = std::min(kind.size(), buffer.size() - 1);
+    for (std::size_t i = 0; i < count; ++i)
+        buffer[i] = static_cast<char>(
+            std::toupper(static_cast<unsigned char>(kind[i])));
+    buffer[count] = '\0';
+    return buffer.data();
 }
 
 }
 
 namespace hedgr::ui::render {
-
-namespace {
-
-/** @brief The row's flat icon that opens its mini plot, true when pressed. */
-bool mini_plot_button() {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_Text,
-        ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    const bool pressed = ImGui::SmallButton(icon::dashboard);
-    ImGui::PopStyleColor(2);
-    ImGui::SetItemTooltip("%s", "Open a mini plot for this series");
-    return pressed;
-}
-
-/**
- * @brief The published curves whose name matches @p filter, by name.
- *
- * They are listed beside the tick curves rather than filtered by provider or
- * party: a published curve is one object the deployment calibrates, not a
- * series under a provider.
- */
-/**
- * @brief The published curves @p party may act on, matching @p filter.
- *
- * The deployment lists a published curve once per party that holds it, so the
- * same name arrives several times and only one of the copies is the session's.
- * A published curve is not a catalogue row, but the series it carries usually
- * is: the row's party is the copy's party, and that is what tells them apart. A
- * curve whose series the catalogue does not list is kept, because nothing says
- * it belongs to another party, and dropping it would hide a curve that may well
- * be the session's own.
- */
-[[nodiscard]] std::vector<domain::published_curve> published_curves_matching(
-    const hedgr::model::state::series_catalogue* catalogue,
-    std::string_view party, std::string_view filter) {
-    std::vector<domain::published_curve> matching;
-    if (catalogue == nullptr)
-        return matching;
-    for (const auto& curve : catalogue->published_curves) {
-        if (!contains_folded(curve.label, filter))
-            continue;
-        if (!party.empty()) {
-            const auto* row = catalogue->row_of(curve.series_id);
-            if (row != nullptr && row->party_id != party)
-                continue;
-        }
-        matching.push_back(curve);
-    }
-    std::sort(matching.begin(), matching.end(),
-        [](const auto& left, const auto& right) {
-            return left.label < right.label;
-        });
-    return matching;
-}
-
-}
 
 void request_series_window(const render_input& input,
     const hedgr::model::state::session_handle session,
@@ -178,59 +181,9 @@ void request_series_window(const render_input& input,
     input.commands.push(std::move(request));
 }
 
-void open_curve(const render_input& input,
-    hedgr::model::state::session_handle session,
-    const domain::market_series_row& row) {
-    const auto& label = curve_label_of(row);
-    const auto instance_id = std::string{input.sessions.instance_id(session)};
-    const auto account_id = std::string{input.sessions.account_id(session)};
-
-    /*
-     * The curve is every series of one instrument, not the one row the operator
-     * clicked: an IR series is a point, and what a person reads is the shape
-     * those points make together. Which field names the rungs is the
-     * catalogue's answer and not an assumption - a swap ladder differs by
-     * `fwd_start`, not by `tenor` - so the grouping lives in one function that
-     * a test can check against real rows.
-     */
-    curve_group group;
-    if (const auto* catalogue = input.market.catalogue(instance_id, account_id))
-        group = curve_of(catalogue->series, row);
-    if (group.members.empty()) {
-        group.members.push_back(&row);
-        group.rungs.push_back(row.tenor);
-    }
-
-    command request;
-    request.kind = command_kind::open_window;
-    request.new_window_kind = domain::window_kind::term_structure;
-    request.series_id = row.id;
-    request.series_label = label;
-    request.instance_id = instance_id;
-    request.account_id = account_id;
-    request.curve_key = row.curve_key.empty() ? row.id : row.curve_key;
-    request.curve_label = label;
-    request.member_ids.reserve(group.members.size());
-    request.member_tenors.reserve(group.members.size());
-    for (std::size_t i = 0; i < group.members.size(); ++i) {
-        request.member_ids.push_back(group.members[i]->id);
-        request.member_tenors.push_back(group.rungs[i]);
-    }
-    BOOST_LOG_SEV(lg(), ores::logging::info)
-        << "Curve '" << label << "' (" << row.id << ") opens with "
-        << group.members.size() << " rungs"
-        << (group.field.empty() ? std::string{} : " by '" + group.field + "'");
-    input.commands.push(std::move(request));
-}
-
 void request_published_curve_window(const render_input& input,
     hedgr::model::state::session_handle session,
     const domain::published_curve& curve) {
-    /*
-     * No members: the window reads the deployment's published curve sets
-     * rather than assembling a ladder from one series per tenor, which is what
-     * an empty member list tells the read to do.
-     */
     command request;
     request.kind = command_kind::open_window;
     request.new_window_kind = domain::window_kind::term_structure;
@@ -241,6 +194,27 @@ void request_published_curve_window(const render_input& input,
     request.curve_key = curve.series_id;
     request.curve_label = curve.label;
     input.commands.push(std::move(request));
+}
+
+namespace {
+
+/**
+ * @brief Whether the deployment publishes the curve carried by @p series_id.
+ *
+ * A published curve is one object the deployment calibrates, with an instant
+ * per state, rather than a series per rung. The catalogue carries published
+ * curves beside the instruments, so whether a curve instrument is a published
+ * one is a lookup rather than a guess.
+ */
+[[nodiscard]] bool published_under(
+    const hedgr::model::state::series_catalogue* catalogue,
+    std::string_view series_id) {
+    if (catalogue == nullptr)
+        return false;
+    return std::any_of(catalogue->published_curves.begin(),
+        catalogue->published_curves.end(), [&](const auto& curve) {
+            return curve.series_id == series_id;
+        });
 }
 
 /**
@@ -267,6 +241,133 @@ void request_vol_surface_window(const render_input& input,
     input.commands.push(std::move(request));
 }
 
+/**
+ * @brief Opens what one instrument row names, by the kind the deployment gave.
+ *
+ * The kind is the deployment's, so this is a dispatch and not a guess: a pair
+ * opens its chart, a curve opens the curve the deployment publishes for it, and
+ * a surface opens the volatility surface published for its pair. Nothing is
+ * assembled here: a curve the deployment does not publish is not drawn from its
+ * series instead, because that would be a different object under the same
+ * name. A row that cannot be opened says why, and nothing opens.
+ *
+ * @return why the row did not open, written for the operator, or empty when a
+ * window was asked for.
+ */
+[[nodiscard]] std::string open_instrument(const render_input& input,
+    hedgr::model::state::session_handle session,
+    const domain::market_instrument& instrument) {
+    const auto instance_id = std::string{input.sessions.instance_id(session)};
+    const auto account_id = std::string{input.sessions.account_id(session)};
+    const auto* catalogue = input.market.catalogue(instance_id, account_id);
+    const auto refuse = [&](std::string message) {
+        ORES_LOG_SEV(lg(), ores::logging::warn)
+            << "Instrument '" << instrument.name << "' (" << instrument.kind
+            << ", " << instrument.instrument_id << ") not opened: " << message;
+        return message;
+    };
+
+    if (catalogue == nullptr)
+        return refuse("The market catalogue for this connection has not "
+                      "loaded yet. Wait for the list to finish reading and "
+                      "try again.");
+
+    if (instrument.kind == "surface") {
+        const auto pair = currencies_of_instrument(instrument);
+        for (const auto& surface : catalogue->surfaces) {
+            if (surface.base_currency != pair.base
+                || surface.quote_currency != pair.quote)
+                continue;
+            ORES_LOG_SEV(lg(), ores::logging::info)
+                << "Surface instrument '" << instrument.name
+                << "' opens blueprint '" << surface.name << "'";
+            request_vol_surface_window(input, session, surface);
+            return {};
+        }
+        if (!catalogue->surfaces_error.empty())
+            return refuse(std::format("'{}' cannot be opened: the volatility "
+                                      "surfaces could not be read ({}).",
+                instrument.name, catalogue->surfaces_error));
+        return refuse(std::format("'{}' cannot be opened: the deployment "
+                                  "publishes no volatility surface for {}/{}.",
+            instrument.name, pair.base, pair.quote));
+    }
+
+    const auto* source = opening_source(instrument);
+    if (source == nullptr)
+        return refuse(std::format("'{}' cannot be opened: the deployment "
+                                  "lists no series behind it.",
+            instrument.name));
+    /*
+     * Which source, out of how many, and why that one. A row whose series the
+     * deployment refused or never observed is a question that is answered from
+     * this line alone, without a screenshot.
+     */
+    ORES_LOG_SEV(lg(), ores::logging::info)
+        << "Instrument '" << instrument.name << "' (" << instrument.kind
+        << ") opens provider '" << source->provider_code << "' ("
+        << (domain::is_reference_source(*source) ? "reference" : "priced")
+        << (source->stale ? ", stale" : "") << ") series '"
+        << source->series_id << "' of " << instrument.sources.size()
+        << " sources";
+
+    if (instrument.kind == "pair") {
+        request_series_window(input, session, domain::window_kind::chart,
+            source->series_id, instrument.name);
+        return {};
+    }
+
+    if (instrument.kind == "ladder") {
+        if (instrument.currency.empty())
+            return refuse(std::format("'{}' cannot be opened: the deployment "
+                                      "names no currency for this ladder.",
+                instrument.name));
+        command request;
+        request.kind = command_kind::open_window;
+        request.new_window_kind = domain::window_kind::rate_ladder;
+        request.instance_id = instance_id;
+        request.account_id = account_id;
+        request.series_label = instrument.name;
+        request.curve_label = instrument.name;
+        request.currency = instrument.currency;
+        request.instrument_type = instrument.instrument_type;
+        request.forward_start = instrument.forward_start;
+        ORES_LOG_SEV(lg(), ores::logging::info)
+            << "Ladder instrument '" << instrument.name << "' opens the "
+            << instrument.currency << " " << instrument.instrument_type
+            << " ladder";
+        input.commands.push(std::move(request));
+        return {};
+    }
+
+    if (instrument.kind != "curve")
+        return refuse(std::format("'{}' cannot be opened: Hedgr has no window "
+                                  "for instruments of kind '{}'.",
+            instrument.name, instrument.kind));
+
+    /*
+     * The window asks the deployment for the curve itself rather than this
+     * checking the catalogue's list of published curves first: that list is
+     * one capped read taken when the catalogue was, so a curve published since,
+     * or past the cap, would be refused here as one that does not exist. A
+     * curve that has no published state is said by the window, in the
+     * deployment's answer.
+     */
+    ORES_LOG_SEV(lg(), ores::logging::info)
+        << "Curve instrument '" << instrument.name
+        << "' opens as the published curve under '" << source->series_id
+        << "'"
+        << (published_under(catalogue, source->series_id)
+                   ? ""
+                   : " (not among the catalogue's published curves)");
+    request_published_curve_window(input, session,
+        domain::published_curve{.label = instrument.name,
+            .series_id = source->series_id});
+    return {};
+}
+
+}
+
 void render_series_browser(hedgr::model::state::window_handle handle,
     const render_input& input, window_ui_state& state,
     hedgr::ui::widget::status_bar& status,
@@ -284,25 +385,28 @@ void render_series_browser(hedgr::model::state::window_handle handle,
         return;
     }
 
-    ImGui::SetNextItemWidth(320.0f);
-    ImGui::InputTextWithHint("##filter", "filter by series, asset, provider or URI",
+    ImGui::SetNextItemWidth(360.0f);
+    ImGui::InputTextWithHint("##filter",
+        "search: currency, pair, curve, provider",
         state.filter.data(), state.filter.size());
     ImGui::SameLine();
     if (ImGui::Button(icon::refresh))
         input.commands.push(command{
             .kind = command_kind::refresh_window,
             .window_id = std::string{input.windows.id(handle)}});
-    ImGui::SetItemTooltip("Read the series catalogue again");
+    ImGui::SetItemTooltip("Read the instrument catalogue again");
     const auto* catalogue = input.market.catalogue(
         input.sessions.instance_id(*session),
         input.sessions.account_id(*session));
-    static const std::vector<domain::market_series_row> none;
-    const auto& rows = catalogue != nullptr ? catalogue->series : none;
+    static const std::vector<domain::market_instrument> none;
+    const auto& instruments =
+        catalogue != nullptr ? catalogue->instruments : none;
 
     /*
      * The providers the catalogue read brought with it. A reference provider
-     * defines an instrument and never ticks, so its rows are hidden unless
-     * VIEW > Reference providers is on; an empty provider list hides nothing.
+     * defines an instrument and never ticks, so hiding it is offered; an
+     * instrument is hidden only when no visible provider is left behind it,
+     * which the view decides.
      */
     if (catalogue != nullptr
         && state.reference_generation != catalogue->generation) {
@@ -318,7 +422,7 @@ void render_series_browser(hedgr::model::state::window_handle handle,
         : std::span<const std::string>{state.reference_providers};
 
     ImGui::SameLine();
-    ImGui::TextDisabled("%zu in tenant", rows.size());
+    ImGui::TextDisabled("%zu instruments", instruments.size());
 
     const auto catalogue_state = catalogue != nullptr
         ? catalogue->state
@@ -330,17 +434,27 @@ void render_series_browser(hedgr::model::state::window_handle handle,
      */
     namespace cat = hedgr::model::state;
     auto catalogue_facts = session_view_facts(input, handle);
-    catalogue_facts.reading = rows.empty()
+    catalogue_facts.reading = instruments.empty()
         && (catalogue_state == cat::catalogue_state::reading
             || catalogue_state == cat::catalogue_state::unread);
+    /*
+     * The instruments are a read of their own beside the series, so the
+     * catalogue can arrive whole with the instruments refused. Saying the
+     * deployment groups no instruments would then be a claim nobody measured:
+     * the refusal is what is drawn.
+     */
     catalogue_facts.read_failure =
         catalogue_state == cat::catalogue_state::failed
-        ? std::string_view{catalogue->error} : std::string_view{};
-    catalogue_facts.has_data = !rows.empty();
+        ? std::string_view{catalogue->error}
+        : (catalogue != nullptr && instruments.empty()
+                  ? std::string_view{catalogue->instruments_error}
+                  : std::string_view{});
+    catalogue_facts.has_data = !instruments.empty();
     catalogue_facts.empty_what =
-        "This deployment holds no market series for this session.";
+        "This deployment groups no market instruments for this session.";
     const auto catalogue_verdict = widget::view_state_of(catalogue_facts);
-    trace_view_state("market data", "catalogue", state, catalogue_verdict);
+    trace_view_state("market data", "instruments", foot.identity, state,
+        catalogue_verdict);
     widget::set_view_foot(foot, catalogue_verdict);
 
     const auto session_party = input.sessions.party_id(*session);
@@ -355,8 +469,7 @@ void render_series_browser(hedgr::model::state::window_handle handle,
      *
      * There is one party at a time per session: this window follows it rather
      * than filtering by another, and the control at the foot is what changes
-     * it. Filtering by a party the session does not hold would list series
-     * whose ticks then had to be read with a token for another party.
+     * it.
      */
     update_party_list(state.parties, input.sessions.parties(*session),
         session_party, input.sessions.party_name(*session));
@@ -370,23 +483,46 @@ void render_series_browser(hedgr::model::state::window_handle handle,
             draw_foot_with_party(input, *session, status, foot, state));
     };
 
+    const bool rebuilt = update_series_browser_view(state.series_view,
+        {.generation = generation, .filter = filter,
+            .kind = state.market_kind,
+            .provider = state.market_provider,
+            .hidden_providers = hidden_providers},
+        instruments);
     /*
-     * Asset class is the first cut. Choosing IR switches the list from points
-     * to term structures: the per-tenor series of one curve become one row.
+     * Said once per rebuild, so the list in the log is the list on the screen:
+     * a row that seems to belong to another party, or to be missing, is then a
+     * question about this line rather than about the screen.
      */
-    update_asset_classes(state.series_view, generation, rows);
+    if (rebuilt)
+        ORES_LOG_SEV(lg(), ores::logging::info)
+            << "Instruments listed for party '"
+            << (state.market_party_id.empty() ? std::string{"any"}
+                                              : state.market_party_id)
+            << "': " << state.series_view.rows.size() << " of "
+            << instruments.size() << ", kind '"
+            << (state.market_kind.empty() ? std::string{"any"}
+                                          : state.market_kind)
+            << "', filter '" << filter << "'";
+
+    /*
+     * The kind cut. It narrows and never changes what a row is: a curve stays a
+     * curve row under every choice, which is the contradiction the old asset
+     * combo created by switching the list from series to curves.
+     */
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(150.0f);
-    const char* asset_preview = state.market_asset_class.empty()
-        ? "All assets" : state.market_asset_class.c_str();
-    if (ImGui::BeginCombo("##asset-class", asset_preview)) {
-        if (ImGui::Selectable("All assets", state.market_asset_class.empty()))
-            state.market_asset_class.clear();
-        for (const auto at : state.series_view.classes) {
-            const auto& asset_class = rows[at].asset_class;
-            const bool chosen = asset_class == state.market_asset_class;
-            if (ImGui::Selectable(asset_class.c_str(), chosen))
-                state.market_asset_class = asset_class;
+    widget::caption("Kind", "The kind of market instrument to list.");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(140.0f);
+    const char* kind_preview =
+        state.market_kind.empty() ? "All kinds" : state.market_kind.c_str();
+    if (ImGui::BeginCombo("##kind", kind_preview)) {
+        if (ImGui::Selectable("All kinds", state.market_kind.empty()))
+            state.market_kind.clear();
+        for (const auto& kind : state.series_view.kinds) {
+            const bool chosen = kind == state.market_kind;
+            if (ImGui::Selectable(kind.c_str(), chosen))
+                state.market_kind = kind;
             if (chosen)
                 ImGui::SetItemDefaultFocus();
         }
@@ -394,27 +530,26 @@ void render_series_browser(hedgr::model::state::window_handle handle,
     }
 
     /*
-     * The provider cut. The same instrument is listed once per provider and
-     * only a data vendor's series tick, so this narrows the list to one.
+     * The provider cut. One instrument may be quoted by several providers, and
+     * only some of them tick, so this narrows the list to those with one.
      */
-    update_providers(state.series_view, generation, rows);
-    const auto hidden_provider = [&](std::string_view code) {
-        return std::find(hidden_providers.begin(), hidden_providers.end(),
-                   code)
-            != hidden_providers.end();
-    };
-    if (hidden_provider(state.market_provider))
+    if (std::find(state.series_view.providers.begin(),
+            state.series_view.providers.end(), state.market_provider)
+        == state.series_view.providers.end())
         state.market_provider.clear();
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(130.0f);
+    widget::caption("Providers", "The provider whose instruments are listed.");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(140.0f);
     const char* provider_preview = state.market_provider.empty()
         ? "All providers" : state.market_provider.c_str();
     if (ImGui::BeginCombo("##provider", provider_preview)) {
         if (ImGui::Selectable("All providers", state.market_provider.empty()))
             state.market_provider.clear();
-        for (const auto at : state.series_view.providers) {
-            const auto& provider = rows[at].provider_code;
-            if (hidden_provider(provider))
+        for (const auto& provider : state.series_view.providers) {
+            if (std::find(hidden_providers.begin(), hidden_providers.end(),
+                    provider)
+                != hidden_providers.end())
                 continue;
             const bool chosen = provider == state.market_provider;
             if (ImGui::Selectable(provider.c_str(), chosen))
@@ -424,7 +559,7 @@ void render_series_browser(hedgr::model::state::window_handle handle,
         }
         ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("The provider whose series this window lists.");
+    ImGui::SetItemTooltip("The provider whose instruments this window lists.");
 
     ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 2.0f);
     if (ImGui::Button("Cross rates")) {
@@ -508,7 +643,8 @@ void render_series_browser(hedgr::model::state::window_handle handle,
         }
     }
 
-    if (catalogue_verdict.state != widget::view_state::none && rows.empty()) {
+    if (catalogue_verdict.state != widget::view_state::none
+        && instruments.empty()) {
         widget::draw_view_state_body(status, foot, catalogue_verdict);
         draw_foot();
         ImGui::PopID();
@@ -522,8 +658,11 @@ void render_series_browser(hedgr::model::state::window_handle handle,
      */
     const auto draw_no_match = [&](std::string_view what) {
         ImGui::SameLine();
-        if (ImGui::SmallButton("Clear filters"))
+        if (ImGui::SmallButton("Clear filters")) {
             std::fill(state.filter.begin(), state.filter.end(), '\0');
+            state.market_kind.clear();
+            state.market_provider.clear();
+        }
         widget::draw_view_state_body(status, foot,
             {widget::view_state::no_data, widget::view_words::empty, what});
         draw_foot();
@@ -532,10 +671,10 @@ void render_series_browser(hedgr::model::state::window_handle handle,
 
     /*
      * The deployment's volatility surfaces. A surface is published under a
-     * blueprint rather than as a series, so it has no row in the list below:
-     * the chooser is its own control, and opening one draws it. It is offered
-     * whatever the asset filter says, because a surface is not an asset class
-     * and hiding it behind one would make it unfindable.
+     * blueprint rather than as a series, and the catalogue does not yet report
+     * one as an instrument, so the chooser is its own control. It is offered
+     * whatever the facets say, because hiding a surface behind one would make
+     * it unfindable.
      */
     if (catalogue != nullptr && !catalogue->surfaces.empty()) {
         ImGui::AlignTextToFramePadding();
@@ -573,246 +712,20 @@ void render_series_browser(hedgr::model::state::window_handle handle,
         }
     }
 
-    if (model::domain::market_asset_of(state.market_asset_class)
-        == model::domain::market_asset::ir) {
-        const bool rebuilt = update_series_browser_view(state.series_view,
-            {.generation = generation, .filter = filter,
-                .asset_class = state.market_asset_class,
-                .party = state.market_party_id,
-                .provider = state.market_provider,
-                .hidden_providers = hidden_providers},
-            rows);
-        const auto& curves = state.series_view.rows;
-        /*
-         * Said once per rebuild, so the party a list was built for is in the
-         * log beside the rows it produced. A list of curves that seems to hold
-         * another party's data is then a question about this line rather than
-         * about the screen.
-         */
-        if (rebuilt)
-            BOOST_LOG_SEV(lg(), ores::logging::info)
-                << "Curves listed for party '"
-                << (state.market_party_id.empty() ? std::string{"any"}
-                                                  : state.market_party_id)
-                << "': " << curves.size() << " of " << rows.size()
-                << " series, filter '" << filter << "'";
-        /*
-         * The deployment's own curves. A published curve is one calibrated
-         * object rather than a tenor per series, so it is not a catalogue row:
-         * the list carries it beside the tick curves, and opening it reads the
-         * deployment's curve sets instead of assembling ticks.
-         */
-        const auto* read_catalogue = catalogue;
-        const auto published = published_curves_matching(read_catalogue,
-            state.market_party_id, filter);
-        if (curves.empty() && published.empty()) {
-            draw_no_match("No curves match the filters.");
-            return;
-        }
-
-        ImGui::AlignTextToFramePadding();
-        widget::caption("Curve");
+    if (!state.market_open_error.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text,
+            ImGui::ColorConvertU32ToFloat4(hedgr::ui::theme::status_colour(
+                hedgr::model::domain::session_status::failed)));
+        ImGui::TextUnformatted(hedgr::ui::icon::error);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(520.0f);
-        const char* preview = state.market_selected_curve_label.empty()
-            ? "Select a term structure..." 
-            : state.market_selected_curve_label.c_str();
-        if (ImGui::BeginCombo("##curve-combo", preview,
-                ImGuiComboFlags_HeightLarge)) {
-            for (const auto at : curves) {
-                const auto& curve = rows[at];
-                const auto& label = curve_label_of(curve);
-                ImGui::PushID(curve.id.c_str());
-                const bool chosen = curve.id
-                    == state.market_selected_curve_key;
-                if (ImGui::Selectable("##curve-row", chosen)) {
-                    state.market_selected_curve_key = curve.id;
-                    state.market_selected_curve_label = label;
-                    open_curve(input, *session, curve);
-                }
-                const float row_y = ImGui::GetItemRectMin().y;
-                const auto pair =
-                    currencies_of_series(input, *session, curve.id, label);
-                request_flags(input, *session, pair);
-                const float label_end = draw_series_row(label, 0.0f,
-                    image_texture(input, *session, pair.base),
-                    image_texture(input, *session, pair.quote));
-                ImGui::SetCursorScreenPos(ImVec2(label_end + 12.0f, row_y));
-                /*
-                 * The provider, in the combo as well as in the table: two
-                 * curves of one currency can share a name - the same ladder
-                 * quoted by two desks - and the provider is what tells them
-                 * apart without opening either.
-                 */
-                ImGui::TextDisabled("\u00b7 %s", curve.provider_code.c_str());
-                if (chosen)
-                    ImGui::SetItemDefaultFocus();
-                ImGui::PopID();
-            }
-            for (const auto& curve : published) {
-                ImGui::PushID(curve.series_id.c_str());
-                if (ImGui::Selectable("##published-row"))
-                    request_published_curve_window(input, *session, curve);
-                const float row_y = ImGui::GetItemRectMin().y;
-                const auto pair = currencies_of_series(input, *session,
-                    curve.series_id, curve.label);
-                request_flags(input, *session, pair);
-                const float label_end = draw_series_row(curve.label, 0.0f,
-                    image_texture(input, *session, pair.base),
-                    image_texture(input, *session, pair.quote));
-                ImGui::SetCursorScreenPos(ImVec2(label_end + 12.0f, row_y));
-                ImGui::TextDisabled("%u pillars, published",
-                    curve.points);
-                ImGui::PopID();
-            }
-            ImGui::EndCombo();
-        }
-
-        constexpr ImGuiTableFlags table_flags = ImGuiTableFlags_RowBg
-            | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY
-            | ImGuiTableFlags_SizingStretchProp;
-        const float table_height = std::max(120.0f,
-            ImGui::GetContentRegionAvail().y
-                - widget::status_foot_height(status)
-                - ImGui::GetTextLineHeightWithSpacing() * 2.0f);
-        if (ImGui::BeginTable("##curves", 3, table_flags,
-                ImVec2(0.0f, table_height))) {
-            ImGui::TableSetupColumn("Curve",
-                ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Tenors",
-                ImGuiTableColumnFlags_WidthFixed, 70.0f);
-            ImGui::TableSetupColumn("Provider",
-                ImGuiTableColumnFlags_WidthFixed, 110.0f);
-            ImGui::TableHeadersRow();
-            for (const auto at : curves) {
-                const auto& curve = rows[at];
-                const auto& label = curve_label_of(curve);
-                const auto pair =
-                    currencies_of_series(input, *session, curve.id, label);
-                request_flags(input, *session, pair);
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::PushID(curve.id.c_str());
-                const bool chosen = curve.id
-                    == state.market_selected_curve_key;
-                ImGui::Selectable("##curve", chosen,
-                    ImGuiSelectableFlags_SpanAllColumns
-                        | ImGuiSelectableFlags_AllowDoubleClick);
-                draw_series_row(label, 0.0f,
-                    image_texture(input, *session, pair.base),
-                    image_texture(input, *session, pair.quote));
-                if (ImGui::IsItemHovered()
-                    && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    state.market_selected_curve_key = curve.id;
-                    state.market_selected_curve_label = label;
-                    open_curve(input, *session, curve);
-                }
-                ImGui::SetItemTooltip("%s", curve.id.c_str());
-                ImGui::PopID();
-                ImGui::TableNextColumn();
-                ImGui::TextDisabled("%zu", std::size_t{1});
-                ImGui::TableNextColumn();
-                ImGui::TextDisabled("%s", curve.provider_code.c_str());
-            }
-            for (const auto& curve : published) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::PushID(curve.series_id.c_str());
-                ImGui::Selectable("##published", false,
-                    ImGuiSelectableFlags_SpanAllColumns
-                        | ImGuiSelectableFlags_AllowDoubleClick);
-                const auto pair = currencies_of_series(input, *session,
-                    curve.series_id, curve.label);
-                draw_series_row(curve.label, 0.0f,
-                    image_texture(input, *session, pair.base),
-                    image_texture(input, *session, pair.quote));
-                if (ImGui::IsItemHovered()
-                    && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-                    request_published_curve_window(input, *session, curve);
-                ImGui::SetItemTooltip(
-                    "%s, published by the deployment: %u pillars",
-                    curve.series_id.c_str(), curve.points);
-                ImGui::PopID();
-                ImGui::TableNextColumn();
-                ImGui::TextDisabled("%u", curve.points);
-                ImGui::TableNextColumn();
-                ImGui::TextDisabled("published");
-            }
-            ImGui::EndTable();
-        }
-
-        if (!published.empty())
-            ImGui::TextDisabled(
-                "Double-click a curve to open its term structure; a curve the "
-                "deployment publishes is read as the deployment stated it.");
-        else
-            ImGui::TextDisabled(
-                "Double-click a curve to open its term structure.");
-        draw_foot();
-        ImGui::PopID();
-        return;
+        ImGui::TextWrapped("%s", state.market_open_error.c_str());
+        ImGui::PopStyleColor();
     }
 
-    /*
-     * The filtered series, in one vector so the combobox and the table list
-     * exactly the same rows. The combobox is the quick way in; the table is the
-     * overview, and a row in either opens the same chart.
-     */
-    update_series_browser_view(state.series_view,
-        {.generation = generation, .filter = filter,
-            .asset_class = state.market_asset_class,
-            .party = state.market_party_id,
-            .provider = state.market_provider,
-            .hidden_providers = hidden_providers},
-        rows);
     const auto& visible = state.series_view.rows;
-
     if (visible.empty()) {
-        draw_no_match("No series match the filters.");
+        draw_no_match("No instruments match the filters.");
         return;
-    }
-
-    ImGui::AlignTextToFramePadding();
-    widget::caption("Series");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(420.0f);
-    const char* preview = state.market_selected_series_label.empty()
-        ? "Select a series..."
-        : state.market_selected_series_label.c_str();
-    if (ImGui::BeginCombo("##series-combo", preview,
-            ImGuiComboFlags_HeightLarge)) {
-        ImGuiListClipper clipper;
-        clipper.Begin(static_cast<int>(visible.size()));
-        /* The chosen row is always drawn, so opening the combo scrolls to it. */
-        for (std::size_t i = 0; i < visible.size(); ++i) {
-            if (rows[visible[i]].id == state.market_selected_series_id)
-                clipper.IncludeItemByIndex(static_cast<int>(i));
-        }
-        while (clipper.Step()) {
-            for (int index = clipper.DisplayStart; index < clipper.DisplayEnd;
-                ++index) {
-                const auto* row = &rows[visible[static_cast<std::size_t>(index)]];
-                ImGui::PushID(row->id.c_str());
-                const bool chosen =
-                    row->id == state.market_selected_series_id;
-                if (ImGui::Selectable("##combo-row", chosen)) {
-                    state.market_selected_series_id = row->id;
-                    state.market_selected_series_label = row->label;
-                    request_series_window(input, *session, domain::window_kind::chart,
-                        row->id, row->label);
-                }
-                const auto pair =
-                    currencies_of_series(input, *session, row->id, row->label);
-                request_flags(input, *session, pair);
-                draw_series_row(row->label, 0.0f,
-                    image_texture(input, *session, pair.base),
-                    image_texture(input, *session, pair.quote));
-                if (chosen)
-                    ImGui::SetItemDefaultFocus();
-                ImGui::PopID();
-            }
-        }
-        ImGui::EndCombo();
     }
 
     constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg
@@ -823,12 +736,16 @@ void render_series_browser(hedgr::model::state::window_handle handle,
             - widget::status_foot_height(status)
             - ImGui::GetFrameHeightWithSpacing(),
         120.0f);
-    if (ImGui::BeginTable("##series", 4, flags, ImVec2(0.0f, height))) {
-        ImGui::TableSetupColumn("Series", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Asset", ImGuiTableColumnFlags_WidthFixed,
-            80.0f);
-        ImGui::TableSetupColumn("Provider", ImGuiTableColumnFlags_WidthFixed,
-            110.0f);
+    if (ImGui::BeginTable("##instruments", 6, flags, ImVec2(0.0f, height))) {
+        ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed,
+            74.0f);
+        ImGui::TableSetupColumn("Instrument",
+            ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Providers", ImGuiTableColumnFlags_WidthFixed,
+            130.0f);
+        ImGui::TableSetupColumn("Shape", ImGuiTableColumnFlags_WidthFixed,
+            120.0f);
+        ImGui::TableSetupColumn("Age", ImGuiTableColumnFlags_WidthFixed, 70.0f);
         ImGui::TableSetupColumn("##mini", ImGuiTableColumnFlags_WidthFixed
                 | ImGuiTableColumnFlags_NoHeaderLabel,
             ImGui::GetFrameHeight());
@@ -840,41 +757,128 @@ void render_series_browser(hedgr::model::state::window_handle handle,
         while (clipper.Step()) {
             for (int index = clipper.DisplayStart; index < clipper.DisplayEnd;
                 ++index) {
-                const auto* row = &rows[visible[static_cast<std::size_t>(index)]];
+                const auto at = visible[static_cast<std::size_t>(index)];
+                /*
+                 * The view's rows are positions in the catalogue it was built
+                 * from. A catalogue that arrived shorter between the rebuild
+                 * and this line would make the position point past the end, and
+                 * reading there draws a name that is not the instrument's -
+                 * which is worse than drawing no row at all.
+                 */
+                if (at >= instruments.size())
+                    continue;
+                const auto* instrument = &instruments[at];
+                const auto pair = currencies_of_instrument(*instrument);
+                const auto* source = opening_source(*instrument);
+                /*
+                 * The flags are looked up for every visible row, so the pair is
+                 * read from the instrument's own fields rather than parsed from
+                 * a label: no allocation on the frame path, and no reading of a
+                 * name that could disagree with the deployment. Asking for the
+                 * image is what makes the next frame able to draw it.
+                 */
+                request_flags(input, *session, pair);
+                const auto base_texture =
+                    image_texture(input, *session, pair.base);
+                const auto quote_texture =
+                    image_texture(input, *session, pair.quote);
+
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                ImGui::PushID(row->id.c_str());
-                ImGui::Selectable("##row", false,
+                ImGui::PushID(instrument->instrument_id.c_str());
+                /*
+                 * The row's hit target is one selectable spanning the row, and
+                 * it is issued in the first column so its rectangle starts where
+                 * the row starts. Everything after it is drawn on top of it.
+                 */
+                ImGui::Selectable("##instrument", false,
                     ImGuiSelectableFlags_SpanAllColumns
                         | ImGuiSelectableFlags_AllowDoubleClick
                         | ImGuiSelectableFlags_AllowOverlap);
-                const auto pair =
-                    currencies_of_series(input, *session, row->id, row->label);
-                request_flags(input, *session, pair);
-                draw_series_row(row->label, 0.0f,
-                    image_texture(input, *session, pair.base),
-                    image_texture(input, *session, pair.quote));
-                if (ImGui::IsItemHovered()
-                    && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    state.market_selected_series_id = row->id;
-                    state.market_selected_series_label = row->label;
-                    request_series_window(input, *session, domain::window_kind::chart,
-                        row->id, row->label);
-                }
-                ImGui::SetItemTooltip("%s", row->uri.c_str());
+                const bool opened = ImGui::IsItemHovered()
+                    && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+                if (instrument->stale)
+                    ImGui::SetItemTooltip(
+                        "%s\n%s \u00b7 %s\nEvery source behind it is stale.",
+                        instrument->instrument_id.c_str(),
+                        instrument->instrument_type.c_str(),
+                        instrument->quote_type.c_str());
+                else
+                    ImGui::SetItemTooltip("%s\n%s \u00b7 %s",
+                        instrument->instrument_id.c_str(),
+                        instrument->instrument_type.c_str(),
+                        instrument->quote_type.c_str());
+                /*
+                 * On the selectable's line, not under it: a cell that holds two
+                 * items makes every row twice as tall as its text, which turns a
+                 * forty-row list into a screenful of five.
+                 */
+                ImGui::SameLine(0.0f, 0.0f);
+                std::array<char, 16> badge{};
+                ImGui::TextDisabled("%s", kind_badge(instrument->kind, badge));
 
-                ImGui::PopID();
                 ImGui::TableNextColumn();
-                ImGui::TextDisabled("%s", row->asset_class.c_str());
+                draw_row_name(instrument->name, base_texture, quote_texture);
+                if (opened)
+                    state.market_open_error
+                        = open_instrument(input, *session, *instrument);
+
                 ImGui::TableNextColumn();
-                ImGui::TextDisabled("%s", row->provider_code.c_str());
-                ImGui::TableNextColumn();
-                ImGui::PushID(row->id.c_str());
-                if (mini_plot_button()) {
-                    request_series_window(input, *session,
-                        domain::window_kind::mini_plot, row->id, row->label,
-                        chart_span_ns(input.market_view.chart_span));
+                /*
+                 * One line, because a column of stacked provider names makes
+                 * every row three lines tall and the list unreadable, and
+                 * because a provider list is a fact about the row rather than a
+                 * paragraph under it. Built in a stack buffer so a steady frame
+                 * still allocates nothing per row.
+                 */
+                std::array<char, 128> provider_text{};
+                std::size_t used = 0;
+                for (const auto& held : instrument->sources) {
+                    const auto code = std::string_view{held.provider_code};
+                    const std::size_t lead = used == 0 ? 0 : 2;
+                    if (used + lead + code.size() + 1 > provider_text.size())
+                        break;
+                    if (lead != 0) {
+                        provider_text[used++] = ',';
+                        provider_text[used++] = ' ';
+                    }
+                    code.copy(provider_text.data() + used, code.size());
+                    used += code.size();
                 }
+                provider_text[used] = '\0';
+                if (used == 0)
+                    ImGui::TextDisabled("%s", "-");
+                else
+                    ImGui::TextDisabled("%s", provider_text.data());
+
+                ImGui::TableNextColumn();
+                if (instrument->axes.empty())
+                    ImGui::TextDisabled("%s", "-");
+                for (std::size_t i = 0; i < instrument->axes.size(); ++i) {
+                    const auto& axis = instrument->axes[i];
+                    ImGui::TextDisabled("%s%zu %s", i == 0 ? "" : " \u00b7 ",
+                        axis.values.size(), axis.field.c_str());
+                }
+
+                ImGui::TableNextColumn();
+                /*
+                 * The age is the deployment's own count for the source the row
+                 * opens through, not this client's subtraction of two clocks.
+                 */
+                if (instrument->stale)
+                    ImGui::TextDisabled("stale");
+                else if (source != nullptr && source->age_seconds != 0)
+                    ImGui::TextDisabled("%llds",
+                        static_cast<long long>(source->age_seconds));
+                else
+                    ImGui::TextDisabled("%s", "-");
+
+                ImGui::TableNextColumn();
+                if (source != nullptr && mini_plot_button("Open a mini plot"))
+                    request_series_window(input, *session,
+                        domain::window_kind::mini_plot, source->series_id,
+                        instrument->name,
+                        chart_span_ns(input.market_view.chart_span));
                 ImGui::PopID();
             }
         }
@@ -882,7 +886,8 @@ void render_series_browser(hedgr::model::state::window_handle handle,
     }
 
     ImGui::TextDisabled(
-        "Double-click a series to plot it. Each plot keeps its own window.");
+        "Double-click an instrument to open it: a curve opens its term "
+        "structure, a pair its chart, a surface its volatility.");
     draw_foot();
     ImGui::PopID();
 }

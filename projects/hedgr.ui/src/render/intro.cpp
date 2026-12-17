@@ -23,7 +23,7 @@
 #include "hedgr.ui/icon/fonts.hpp"
 #include "hedgr.ui/theme/theme.hpp"
 #include "imgui.h"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <algorithm>
 #include <cfloat>
 #include <charconv>
@@ -158,7 +158,7 @@ std::int64_t start_intro_clock(sound::player& player, std::int64_t offset_ns) {
     const std::int64_t start_ns = returned_ns
         ? intro_clock_start(audio_ns, offset_ns + latency_ns)
         : steady_ns();
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Intro clock: sound requested at " << asked_ns << " ns, "
         << (returned_ns ? "started" : "not started (silent host)")
         << " at " << audio_ns << " ns (" << (audio_ns - asked_ns) / 1'000'000
@@ -182,7 +182,7 @@ void warm_intro(image_texture_source& textures, std::string_view logo_svg) {
         static_cast<void>(textures.svg_glow(logo_texture_id, logo_svg,
             theme::intro_glow_raster, theme::intro_glow_inner,
             theme::intro_glow_sigmas[i]));
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Intro warm-up: textures built in " << (steady_ns() - began) / 1'000'000
         << " ms";
 }

@@ -121,6 +121,33 @@ TEST_CASE("a chart saved before charts kept a view reads with none",
     CHECK_FALSE(chart->view.has_value());
 }
 
+TEST_CASE("a curve saved with tenor members names no published curve",
+    "[window]") {
+    /*
+     * A workspace saved while curves could be assembled from a series per
+     * tenor carries the members, and its key is the series', not a published
+     * curve's. Reading it would ask for a curve nothing publishes, so the key
+     * is dropped and the window says why it shows nothing.
+     */
+    const auto decoded = domain::window_state_from_json(
+        domain::window_kind::term_structure,
+        R"({"label":"IR AUD","curve_key":"s-curve",)"
+        R"("member_ids":["s-1y","s-2y"],"member_tenors":["1Y","2Y"]})");
+    REQUIRE(decoded.has_value());
+    const auto* terms = std::get_if<domain::term_structure_state>(&*decoded);
+    REQUIRE(terms != nullptr);
+    CHECK(terms->label == "IR AUD");
+    /* Its key was an assembly of series, not a published curve. */
+    CHECK(terms->curve_key.empty());
+
+    const auto published = domain::window_state_from_json(
+        domain::window_kind::term_structure,
+        R"({"label":"IR AUD","curve_key":"s-curve"})");
+    REQUIRE(published.has_value());
+    CHECK(std::get<domain::term_structure_state>(*published).curve_key
+        == "s-curve");
+}
+
 TEST_CASE("every window kind's text parses back to the kind", "[window]") {
     for (auto value = 0; value < static_cast<int>(domain::window_kind_count);
          ++value) {
@@ -131,9 +158,10 @@ TEST_CASE("every window kind's text parses back to the kind", "[window]") {
         REQUIRE(parsed.has_value());
         CHECK(*parsed == kind);
     }
-    CHECK(domain::window_kind_count == 12);
+    CHECK(domain::window_kind_count == 13);
     CHECK(domain::to_string(domain::window_kind::mini_plot) == "mini_plot");
     CHECK(domain::to_string(domain::window_kind::vol_surface) == "vol_surface");
+    CHECK(domain::to_string(domain::window_kind::rate_ladder) == "rate_ladder");
 }
 
 TEST_CASE("a mini plot's state survives the stored form", "[window]") {

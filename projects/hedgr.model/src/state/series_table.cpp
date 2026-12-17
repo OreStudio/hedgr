@@ -99,9 +99,11 @@ bool series_table::refresh(row& r, const series_catalogue& catalogue) {
     const auto listed_before = r.info.listed;
     if (const auto* listed = catalogue.row_of(r.series_id)) {
         const auto moved = r.info.uri != listed->uri
-            || r.info.party_id != listed->party_id;
+            || r.info.party_id != listed->party_id
+            || r.info.provider_code != listed->provider_code;
         r.info.uri = listed->uri;
         r.info.party_id = listed->party_id;
+        r.info.provider_code = listed->provider_code;
         r.info.tenor = listed->tenor;
         r.info.curve_key = listed->curve_key;
         r.info.listed = true;
@@ -161,6 +163,16 @@ void series_table::apply_surface_blueprints(std::string_view instance_id,
     auto& catalogue = slot_in(scopes_, {instance_id, account_id}).catalogue;
     catalogue.surfaces = std::move(blueprints);
     catalogue.surfaces_error = std::move(error);
+    catalogue.generation = ++counter_;
+}
+
+void series_table::apply_instruments(std::string_view instance_id,
+    std::string_view account_id,
+    std::vector<domain::market_instrument> instruments, std::string error) {
+    auto& catalogue = slot_in(scopes_, {instance_id, account_id}).catalogue;
+    if (error.empty())
+        catalogue.instruments = std::move(instruments);
+    catalogue.instruments_error = std::move(error);
     catalogue.generation = ++counter_;
 }
 

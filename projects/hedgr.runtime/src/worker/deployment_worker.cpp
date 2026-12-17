@@ -20,7 +20,7 @@
 #include "hedgr.runtime/worker/deployment_worker.hpp"
 #include "hedgr.model/event/event.hpp"
 #include "hedgr.session/transport/session_link.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include <chrono>
 #include <string>
 
@@ -47,23 +47,17 @@ namespace transport = hedgr::session::transport;
  * are needed: the sentence is the instruction and the code is what an engineer
  * is given when the sentence is not enough.
  */
-[[nodiscard]] std::string describe(const transport::session_error& error) {
-    if (error.message.empty())
-        return std::string(transport::to_string(error.code));
-    return error.message;
-}
-
 }
 
 void run_deployment_read(transport::session_link& link, event::event& answer) {
     auto& snapshot = answer.deployment;
 
-    BOOST_LOG_SEV(lg(), ores::logging::debug)
+    ORES_LOG_SEV(lg(), ores::logging::debug)
         << "Reading the deployment for '" << answer.instance_id << "' / '"
         << answer.account_id << "'";
 
     if (const auto read = link.deployment(); !read) {
-        snapshot.failure = describe(read.error());
+        snapshot.failure = transport::describe(read.error());
         snapshot.failing_read = "deployment";
     } else {
         snapshot.observed_at_ns =
@@ -83,12 +77,12 @@ void run_deployment_read(transport::session_link& link, event::event& answer) {
     }
 
     if (!snapshot.failure.empty()) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The deployment read for '" << answer.instance_id
             << "' failed while " << snapshot.failing_read << ": "
             << snapshot.failure;
     } else {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Deployment read for '" << answer.instance_id << "' returned "
             << snapshot.tenant_total << " tenants";
     }

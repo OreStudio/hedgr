@@ -18,9 +18,8 @@
  *
  */
 #include "hedgr.runtime/service/window_service.hpp"
-#include "ores.logging/boost_severity.hpp"
+#include "ores.logging/logger.hpp"
 #include "support.hpp"
-#include <boost/log/sources/severity_feature.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -115,6 +114,18 @@ default_state_for(domain::window_kind kind, std::string_view last_error,
         surface.blueprint_id = std::string{series_id};
         return surface;
     }
+    case domain::window_kind::rate_ladder: {
+        /*
+         * A ladder opened from the menu names no currency: it opens and asks
+         * which one, because that is the first of the two clicks. One opened
+         * from a row carries its currency, instrument and forward start on the
+         * command, and open_window copies them in.
+         */
+        domain::rate_ladder_state ladder;
+        ladder.label = series_label.empty() ? "Rates"
+                                            : std::string{series_label};
+        return ladder;
+    }
     case domain::window_kind::accounts: {
         domain::accounts_state accounts;
         accounts.instance_id = std::string{instance_id};
@@ -195,6 +206,13 @@ std::string window_key_for(domain::window_kind kind,
             ? std::string{}
             : std::format("surface:{}:{}:{}", instance_id, account_id,
                   series_id);
+    case domain::window_kind::rate_ladder:
+        /*
+         * One rates window per session, not one per ladder: choosing another
+         * currency is a choice *inside* the window, the way the kind facet
+         * narrows the market window rather than opening another.
+         */
+        return std::format("rates:{}:{}", instance_id, account_id);
     case domain::window_kind::crm_matrix:
         return std::format("crm:{}:{}:{}:{}", instance_id, account_id, party_id,
             crm_name);
@@ -216,19 +234,14 @@ void window_service::hold_series(model_state::window_handle window,
 
     /*
      * Which series a window puts its weight behind. A chart and a card hold the
-     * one they plot. A term structure holds every rung, because a rung is a
-     * series and holding it is what makes the feed watch it: the ladder under
-     * the curve ticks only while each rung is watched, and a rung nobody holds
-     * is a rung nobody subscribes to. A published curve has no rungs and holds
-     * nothing, which is right - there is no series behind it to tick.
+     * one they plot. A term structure is a curve the deployment publishes and
+     * holds nothing, which is right - there is no series behind it to tick.
      */
     std::vector<std::string_view> ids;
     if (const auto* chart = std::get_if<domain::chart_state>(&shape))
         ids.push_back(chart->series_id);
     else if (const auto* card = std::get_if<domain::mini_plot_state>(&shape))
         ids.push_back(card->series_id);
-    else if (const auto* terms = std::get_if<domain::term_structure_state>(&shape))
-        ids.assign(terms->member_ids.begin(), terms->member_ids.end());
 
     std::vector<model_state::series_handle> wanted;
     wanted.reserve(ids.size());
@@ -372,36 +385,31 @@ open_outcome window_service::open(const command::command& cmd) {
             windows_.request_focus(key);
 
             /*
-             * A curve's membership is the catalogue's answer and it can change
-             * between openings: the window is keyed by the row that was
-             * clicked, not by the rungs that row belongs to. Reopening a curve
-             * therefore restates its members, or the window keeps drawing the
-             * ladder it was first given - one rung, forever, however the
-             * grouping improves.
-             */
-            if (traits.refresh_read == read_kind::term_structure
-                && !cmd.member_ids.empty()) {
-                if (auto* terms = std::get_if<domain::term_structure_state>(
-                        &windows_.state(*existing))) {
-                    if (terms->member_ids != cmd.member_ids
-                        || terms->member_tenors != cmd.member_tenors) {
-                        terms->member_ids = cmd.member_ids;
-                        terms->member_tenors = cmd.member_tenors;
-                        terms->label = cmd.series_label;
-                        BOOST_LOG_SEV(lg(), ores::logging::info)
-                            << "Curve window '" << key << "' reopened with "
-                            << cmd.member_ids.size() << " rungs";
-                    }
-                }
-            }
-
-            /*
              * A window restored from the store is open and unbound: the
              * session it was saved against does not exist at start. A sign-in
              * that asks for that window again is the moment the binding can be
              * made, and without it the window draws the session-loss state
              * forever while its session is live beside it.
              */
+            /*
+             * One rates window per session: a ladder row opened while it is
+             * up turns the window to that ladder rather than opening another.
+             */
+            if (auto* ladder = std::get_if<domain::rate_ladder_state>(
+                    &windows_.state(*existing));
+                ladder != nullptr && !cmd.currency.empty()) {
+                ladder->currency = cmd.currency;
+                ladder->instrument_type = cmd.instrument_type;
+                ladder->forward_start = cmd.forward_start;
+                ladder->label = cmd.curve_label;
+                if (auto saved =
+                        window_repo_->save(windows_.spec(*existing, sessions_));
+                    !saved)
+                    outcome.refused = refusal{{condition_source::window, key},
+                        store_failure(std::format("cannot save window {}", key),
+                            saved.error())};
+            }
+
             if (const auto session =
                     sessions_.find(cmd.instance_id, cmd.account_id)) {
                 windows_.bind_session(*existing, *session);
@@ -445,15 +453,18 @@ open_outcome window_service::open(const command::command& cmd) {
             crm.party_id = std::string{sessions_.party_id(*session)};
         }
     }
-    if (cmd.new_window_kind == domain::window_kind::term_structure) {
-        auto& terms = std::get<domain::term_structure_state>(spec.state);
-        terms.member_ids = cmd.member_ids;
-        terms.member_tenors = cmd.member_tenors;
-    }
     if (cmd.new_window_kind == domain::window_kind::vol_surface) {
         auto& surface = std::get<domain::vol_surface_state>(spec.state);
         surface.base_currency = cmd.base_currency;
         surface.quote_currency = cmd.quote_currency;
+    }
+    if (cmd.new_window_kind == domain::window_kind::rate_ladder
+        && !cmd.currency.empty()) {
+        auto& ladder = std::get<domain::rate_ladder_state>(spec.state);
+        ladder.currency = cmd.currency;
+        ladder.instrument_type = cmd.instrument_type;
+        ladder.forward_start = cmd.forward_start;
+        ladder.label = cmd.curve_label;
     }
 
     if (const auto session = sessions_.find(cmd.instance_id, cmd.account_id))
@@ -483,7 +494,7 @@ open_outcome window_service::open(const command::command& cmd) {
                 std::format("cannot save window {}", spec.id), saved.error())};
     }
 
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Opened window '" << spec.id << "' of kind '"
         << domain::to_string(spec.kind) << "'";
     return outcome;
@@ -501,7 +512,7 @@ open_outcome window_service::open_landing(std::string_view instance_id,
 
 std::optional<refusal>
 window_service::close(const command::command& cmd) {
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Closing window '" << cmd.window_id << "'";
     const auto handle = windows_.find(cmd.window_id);
     if (!handle) {
@@ -555,6 +566,25 @@ bool window_service::configure_crm(const command::command& cmd) {
     return true;
 }
 
+bool window_service::configure_rate_ladder(const command::command& cmd) {
+    const auto handle = windows_.find(cmd.window_id);
+    if (!handle)
+        return false;
+    auto* ladder = std::get_if<domain::rate_ladder_state>(
+        &windows_.state(*handle));
+    if (ladder == nullptr)
+        return false;
+    if (ladder->currency == cmd.currency
+        && ladder->instrument_type == cmd.instrument_type
+        && ladder->forward_start == cmd.forward_start)
+        return false;
+    ladder->currency = cmd.currency;
+    ladder->instrument_type = cmd.instrument_type;
+    ladder->forward_start = cmd.forward_start;
+    ladder->label = cmd.curve_label;
+    return true;
+}
+
 bool window_service::configure_chart(const command::command& cmd) {
     const auto handle = windows_.find(cmd.window_id);
     if (!handle)
@@ -590,7 +620,7 @@ void window_service::rebind(std::string_view instance_id,
         hold_series(window, instance_id, account_id);
         windows_.set_next_refresh_ns(window,
             deadline_for(traits_of(spec.kind).on_rebind, spec.cadence));
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Rebound restored window '" << spec.id << "' to '"
             << instance_id << "' / '" << account_id << "'";
     }
@@ -658,13 +688,13 @@ void window_service::resolve_series(std::string_view instance_id,
             continue;
         const auto* row = row_named(*catalogue, *label, party);
         if (row == nullptr) {
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Restored window '" << windows_.id(window) << "' names "
                 << "series '" << *series_id << "' ('" << *label
                 << "') that the catalogue does not list and no label matches";
             continue;
         }
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Restored window '" << windows_.id(window) << "' re-pointed from "
             << "series '" << *series_id << "' to '" << row->id << "' ('"
             << *label << "')";

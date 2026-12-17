@@ -20,7 +20,7 @@
 #include "hedgr.ui/icon/fonts.hpp"
 
 #include "hedgr.ui/icon/icons.hpp"
-#include "ores.logging/make_logger.hpp"
+#include "ores.logging/logger.hpp"
 #include "imgui.h"
 #include <cstdint>
 #include <cstdlib>
@@ -340,11 +340,11 @@ void load_ui_fonts(float base_size_px) {
 
     const auto base = base_font_path();
     if (base.empty()) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "No interface font found; using ImGui's built-in font";
         io.Fonts->AddFontDefaultVector();
     } else {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Loaded the interface font from " << base.string();
         io.Fonts->AddFontFromFileTTF(base.string().c_str(), base_size_px);
     }
@@ -356,7 +356,7 @@ void load_ui_fonts(float base_size_px) {
      */
     const auto bold = bold_font_path(base);
     if (!bold.empty()) {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Loaded the bold font from " << bold.string();
         host_bold_font_instance =
             io.Fonts->AddFontFromFileTTF(bold.string().c_str(), base_size_px);
@@ -369,13 +369,13 @@ void load_ui_fonts(float base_size_px) {
      */
     const auto mono = find_mono_font(executable_directory(), ".");
     if (!mono.empty()) {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Loaded the monospace font from " << mono.string();
         mono_font_instance =
             io.Fonts->AddFontFromFileTTF(mono.string().c_str(), base_size_px);
         numeric_font_instance = mono_font_instance;
     } else {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The bundled monospace font is missing; menus use the base font";
     }
 
@@ -388,16 +388,16 @@ void load_ui_fonts(float base_size_px) {
      */
     const auto mono_bold = find_mono_bold_font(executable_directory(), ".");
     if (!mono_bold.empty()) {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Loaded the bold monospace font from " << mono_bold.string();
         bundled_bold_font_instance = io.Fonts->AddFontFromFileTTF(
             mono_bold.string().c_str(), base_size_px);
     } else if (host_bold_font_instance == nullptr) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The bundled bold font is missing and so is a bold of the base "
                "face; emphasis is drawn at the regular weight";
     } else {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The bundled bold font is missing; emphasis uses the host's "
                "bold weight";
     }
@@ -405,7 +405,7 @@ void load_ui_fonts(float base_size_px) {
     const auto numeric = mono.empty() ? numeric_font_path()
                                       : std::filesystem::path{};
     if (!numeric.empty()) {
-        BOOST_LOG_SEV(lg(), ores::logging::info)
+        ORES_LOG_SEV(lg(), ores::logging::info)
             << "Loaded the numeric font from " << numeric.string();
         numeric_font_instance =
             io.Fonts->AddFontFromFileTTF(numeric.string().c_str(), base_size_px);
@@ -426,7 +426,7 @@ void load_ui_fonts(float base_size_px) {
     constexpr std::size_t cell = static_cast<std::size_t>(glyph_pixel_size);
     const std::size_t sheet_width = icon_count * cell;
     if (sheet.size() != sheet_width * cell) {
-        BOOST_LOG_SEV(lg(), ores::logging::warn)
+        ORES_LOG_SEV(lg(), ores::logging::warn)
             << "The icon sheet is missing or the wrong size (expected "
             << sheet_width * cell << " bytes, read " << sheet.size()
             << "); icons will draw as missing glyphs";

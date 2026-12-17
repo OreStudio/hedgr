@@ -22,6 +22,7 @@
 #include "hedgr.runtime/worker/image_map_worker.hpp"
 #include "hedgr.runtime/worker/image_worker.hpp"
 #include "hedgr.runtime/worker/curve_worker.hpp"
+#include "hedgr.runtime/worker/surface_worker.hpp"
 #include "hedgr.runtime/worker/market_worker.hpp"
 #include "hedgr.session/market/tick_stream.hpp"
 #include <boost/asio/co_spawn.hpp>
@@ -30,6 +31,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -105,92 +107,21 @@ TEST_CASE("a refused CRM names read becomes the event's message", "[link]") {
     CHECK(fact.message == "names refused");
 }
 
-TEST_CASE("a curve is built from each member's tail", "[link][term]") {
+TEST_CASE("a refused published curve becomes the event's message",
+    "[link][term]") {
+    /*
+     * The refusal is the answer: nothing is assembled from the curve's tenors
+     * in its place, so the window shows why the deployment said no.
+     */
     fake_link link;
-    link.tails["s-1"] = {
-        session::market_point{.at_ns = 100, .value = 1.0},
-        session::market_point{.at_ns = 200, .value = 1.1}};
-    link.tails["s-2"] = {
-        session::market_point{.at_ns = 100, .value = 2.0},
-        session::market_point{.at_ns = 200, .value = 2.1}};
-
-    model::event::event fact;
-    worker::run_curve_read(link,
-        worker::curve_request{.key = "c",
-            .label = "IR GBP",
-            .member_ids = {"s-1", "s-2"},
-            .member_tenors = {"1Y", "2Y"}},
-        fact);
-    CHECK(fact.curve_label == "IR GBP");
-    CHECK(fact.curve_pillars == std::vector<std::string>{"1Y", "2Y"});
-    CHECK(fact.curve_as_of_ns == std::vector<std::int64_t>{100, 200});
-    CHECK(fact.curve_values == std::vector<double>{1.0, 2.0, 1.1, 2.1});
-    CHECK(fact.message.empty());
-    CHECK(link.tail_calls == 2);
-}
-
-TEST_CASE("a failed pillar becomes the event's message", "[link][term]") {
-    fake_link link;
-    link.tail_error = session::session_error{
+    link.curve_sets_error = session::session_error{
         .code = session::session_errc::timeout, .message = "no answer"};
 
     model::event::event fact;
     worker::run_curve_read(link,
-        worker::curve_request{.key = "c",
-            .label = "IR GBP",
-            .member_ids = {"s-1"},
-            .member_tenors = {"1Y"}},
-        fact);
+        worker::curve_request{.key = "c", .label = "IR GBP"}, fact);
     CHECK(fact.curve_pillars.empty());
     CHECK(fact.message == "no answer");
-}
-
-TEST_CASE("a curve takes the shape the deployment states for it",
-    "[link][term]") {
-    /*
-     * An interest-rate series carries the ladder as one object with an axis per
-     * term. The evolution read says so outright - its axes, every node on them,
-     * and one value per node per instant - so nothing has to be inferred from a
-     * tick reply, whose coordinates name no term.
-     */
-    fake_link link;
-    link.evolution.fields = {"term"};
-    link.evolution.nodes = {{"1Y"}, {"10Y"}};
-    link.evolution.instants = {
-        {.as_of_ns = 100, .values = {0.01, 0.03}},
-        {.as_of_ns = 200, .values = {0.011, 0.031}}};
-
-    model::event::event fact;
-    worker::curve_request request{.key = "c", .label = "IR GBP"};
-    request.member_ids = {"s-curve"};
-    request.member_tenors = {""};
-    request.member_identity = model::domain::market_series_identity{
-        .asset = "ir", .scope = "GBP", .instrument_type = "ir_swap"};
-    worker::run_curve_read(link, request, fact);
-    CHECK(fact.curve_label == "IR GBP");
-    CHECK(fact.curve_pillars == std::vector<std::string>{"1Y", "10Y"});
-    CHECK(fact.curve_as_of_ns == std::vector<std::int64_t>{100, 200});
-    CHECK(fact.curve_values == std::vector<double>{0.01, 0.03, 0.011, 0.031});
-    CHECK(fact.message.empty());
-    CHECK(link.tail_calls == 0);
-}
-
-TEST_CASE("a shape with no term axis is reported, not drawn",
-    "[link][term]") {
-    fake_link link;
-    link.evolution.fields = {"strike"};
-    link.evolution.nodes = {{"ATM"}};
-    link.evolution.instants = {{.as_of_ns = 100, .values = {0.2}}};
-
-    model::event::event fact;
-    worker::curve_request request{.key = "c"};
-    request.member_ids = {"s-curve"};
-    request.member_tenors = {""};
-    request.member_identity = model::domain::market_series_identity{
-        .asset = "fx", .instrument_type = "fx_option"};
-    worker::run_curve_read(link, request, fact);
-    CHECK(fact.curve_pillars.empty());
-    CHECK(fact.message.find("no term axis") != std::string::npos);
 }
 
 TEST_CASE("a published curve is read in one call, not one per tenor",
@@ -208,14 +139,11 @@ TEST_CASE("a published curve is read in one call, not one per tenor",
 
     model::event::event fact;
     worker::run_curve_read(link,
-        worker::curve_request{.key = "s-curve", .label = "EUR-ESTR",
-            .published = true},
-        fact);
+        worker::curve_request{.key = "s-curve", .label = "EUR-ESTR"}, fact);
     CHECK(fact.curve_pillars == std::vector<std::string>{"2Y", "1Y"});
     CHECK(fact.curve_as_of_ns == std::vector<std::int64_t>{100});
     CHECK(fact.curve_values == std::vector<double>{0.02, 0.01});
     CHECK(fact.message.empty());
-    CHECK(link.tail_calls == 0);
 }
 
 TEST_CASE("a published curve the deployment states empty is a failure",
@@ -226,7 +154,7 @@ TEST_CASE("a published curve the deployment states empty is a failure",
 
     model::event::event fact;
     worker::run_curve_read(link,
-        worker::curve_request{.key = "s-curve", .published = true}, fact);
+        worker::curve_request{.key = "s-curve"}, fact);
     CHECK(fact.curve_pillars.empty());
     CHECK_FALSE(fact.message.empty());
 }
@@ -297,6 +225,127 @@ TEST_CASE("a failed curve read leaves the catalogue standing",
     CHECK(fact.published_curves_error == "curves refused");
 }
 
+TEST_CASE("a catalogue read carries the instruments the deployment groups by",
+    "[link][market][instrument]") {
+    fake_link link;
+    link.catalogue.push_back(session::market_series_summary{
+        .id = "s-curve", .label = "IR EUR EST R"});
+    link.instruments.push_back(model::domain::market_instrument{
+        .instrument_id = "i-curve", .kind = "curve", .name = "EUR-ESTR",
+        .currency = "EUR", .instrument_type = "discount",
+        .quote_type = "rate",
+        .axes = {{.field = "term", .values = {"3M", "6M", "12M"}}},
+        .sources = {{.provider_code = "ore",
+            .provider_kind = "reference", .series_id = "s-curve",
+            .as_of_ns = 1}},
+        .party_id = "p1"});
+
+    const auto fact = market_read(link, catalogue_request());
+    CHECK(fact.kind == model::event::event_kind::series_catalogue);
+    CHECK(fact.message.empty());
+    /* The series still travel: a chart is interned from them, not from a row. */
+    REQUIRE(fact.series.size() == 1);
+    REQUIRE(fact.instruments.size() == 1);
+    const auto& instrument = fact.instruments.front();
+    CHECK(instrument.name == "EUR-ESTR");
+    CHECK(instrument.kind == "curve");
+    CHECK(instrument.currency == "EUR");
+    REQUIRE(instrument.axes.size() == 1);
+    CHECK(instrument.axes[0].field == "term");
+    CHECK(instrument.axes[0].values.size() == 3);
+    CHECK(instrument.sources.size() == 1);
+    CHECK(instrument.sources[0].series_id == "s-curve");
+    CHECK(fact.instruments_error.empty());
+}
+
+TEST_CASE("a failed instrument read leaves the catalogue standing and says why",
+    "[link][market][instrument]") {
+    fake_link link;
+    link.catalogue.push_back(session::market_series_summary{
+        .id = "s-1", .label = "FX EUR/USD"});
+    link.instruments_error = session::session_error{
+        .code = session::session_errc::read_refused,
+        .message = "instruments refused"};
+
+    const auto fact = market_read(link, catalogue_request());
+    CHECK(fact.message.empty());
+    REQUIRE(fact.series.size() == 1);
+    CHECK(fact.instruments.empty());
+    CHECK(fact.instruments_error == "instruments refused");
+}
+
+TEST_CASE("a ladder read carries the rungs and the conventions they rest on",
+    "[link][market][ladder]") {
+    fake_link link;
+    auto& held = link.ladder;
+    held.currency = "AUD";
+    held.instrument_type = "discount";
+    held.as_of_ns = 1'760'000'000'000'000'000;
+    held.provider_count = 1;
+    held.tenor_convention = "RATES_SPOT_FORWARD";
+    held.day_count_convention = "A365F";
+    held.rungs = {
+        {.tenor = "3M", .maturity = "2027-02-14", .year_fraction = 0.2521,
+            .quotes = {{.provider_code = "ore", .value = 0.043015,
+                .as_of_ns = 1'760'000'000'000'000'000, .age_seconds = 401}},
+            .consensus = {.value = 0.042931, .method = "median",
+                .providers_used = 13}}};
+
+    const auto fact = market_read(link, worker::rate_ladder_request{
+        .currency = "AUD", .instrument_type = "discount", .key = "aud|discount|"});
+    CHECK(fact.kind == model::event::event_kind::rate_ladder);
+    CHECK(fact.ladder_key == "aud|discount|");
+    CHECK(fact.message.empty());
+    REQUIRE(fact.ladder.rungs.size() == 1);
+    const auto& rung = fact.ladder.rungs.front();
+    CHECK(rung.tenor == "3M");
+    CHECK(rung.maturity == "2027-02-14");
+    CHECK(rung.year_fraction == 0.2521);
+    CHECK(rung.consensus.method == "median");
+    CHECK(rung.consensus.providers_used == 13);
+    REQUIRE(rung.quotes.size() == 1);
+    CHECK(rung.quotes.front().provider_code == "ore");
+    CHECK(fact.ladder.tenor_convention == "RATES_SPOT_FORWARD");
+    CHECK(fact.ladder.day_count_convention == "A365F");
+}
+
+TEST_CASE("a failed ladder read becomes the event's message",
+    "[link][market][ladder]") {
+    fake_link link;
+    link.ladder_error = session::session_error{
+        .code = session::session_errc::read_refused,
+        .message = "no ladder for AUD"};
+    const auto fact = market_read(link, worker::rate_ladder_request{
+        .currency = "AUD", .instrument_type = "discount", .key = "aud|discount|"});
+    CHECK(fact.kind == model::event::event_kind::rate_ladder);
+    CHECK(fact.ladder.rungs.empty());
+    CHECK(fact.message == "no ladder for AUD");
+}
+
+TEST_CASE("a refused surface read says what it means and why",
+    "[link][market][surface]") {
+    /*
+     * The deployment's own sentence is the only one an operator can act on:
+     * "nothing is published at or before this instant" is a fact about the
+     * desk, while "the read was refused" is not. The event carries both.
+     */
+    fake_link link;
+    link.surface_error = session::session_error{
+        .code = session::session_errc::read_refused,
+        .message = "the deployment refused the read",
+        .detail = "No surface of EURUSD_SSVI is published at or before this "
+                  "instant."};
+    const auto request = worker::surface_request{.blueprint_id = "bp-1",
+        .label = "EURUSD_SSVI"};
+    auto fact = worker::read_event(request,
+        model::domain::session_key{"market-i", "a"}, {});
+    worker::run_surface_read(link, request, fact);
+    CHECK(fact.kind == model::event::event_kind::vol_surface);
+    CHECK(fact.message
+        == "the deployment refused the read: No surface of EURUSD_SSVI is "
+           "published at or before this instant.");
+}
+
 TEST_CASE("a points read carries its points", "[link][market]") {
     fake_link link;
     link.points_read.points = {
@@ -335,4 +384,179 @@ TEST_CASE("the tick stream connects and resumes through the link", "[link][tick]
     stream.disconnect();
     CHECK_FALSE(stream.connected());
     CHECK(link.disconnects == 1);
+}
+
+TEST_CASE("the tick stream watches one feed per provider, the first ranked",
+    "[link][tick]") {
+    const auto chosen = hedgr::session::market::feeds_to_watch({
+        {.provider_code = "orestudio", .feed_id = "backup", .precedence = 20},
+        {.provider_code = "bloomberg", .feed_id = "bbg", .precedence = 1000},
+        {.provider_code = "orestudio", .feed_id = "primary", .precedence = 10}});
+    REQUIRE(chosen.size() == 2);
+    CHECK(chosen[0].feed_id == "primary");
+    CHECK(chosen[1].feed_id == "bbg");
+}
+
+namespace {
+
+ores::nats::message route_change(std::string tenant) {
+    ores::nats::message msg;
+    msg.subject = "marketdata.v1.events.routes.updated";
+    msg.headers["X-Tenant-Id"] = std::move(tenant);
+    return msg;
+}
+
+bool watches(const fake_link& link, std::string_view feed_id) {
+    return std::ranges::any_of(link.subscribed, [&](const auto& held) {
+        return held.first.find(std::format(".{}.", feed_id))
+            != std::string::npos;
+    });
+}
+
+}
+
+TEST_CASE("only the tenant's own route change makes the feeds due",
+    "[link][tick]") {
+    fake_link link;
+    link.watchable_feeds = {{.provider_code = "bloomberg", .feed_id = "bbg"}};
+    const ores::nats::wire_codec codec{ores::nats::wire_format::msgpack};
+    hedgr::session::market::market_tick_stream stream(link, "token",
+        "principal", "tenant", "party", codec);
+    int wakes = 0;
+    stream.on_feeds_changed([&wakes]() { ++wakes; });
+    REQUIRE(stream.connect());
+    REQUIRE(stream.subscribe([](const auto&) {}));
+    const auto now = std::chrono::steady_clock::now();
+    CHECK_FALSE(stream.feeds_due(now));
+    CHECK_FALSE(stream.feeds_due_at().has_value());
+
+    link.deliver("marketdata.v1.events.routes.updated", route_change("other"));
+    CHECK_FALSE(stream.feeds_due(now));
+    CHECK(wakes == 0);
+
+    link.deliver("marketdata.v1.events.subscriptions.created",
+        route_change("tenant"));
+    CHECK(stream.feeds_due(now));
+    CHECK(wakes == 1);
+}
+
+TEST_CASE("feeds asked for again are rebuilt only when they changed",
+    "[link][tick]") {
+    fake_link link;
+    link.watchable_feeds = {{.provider_code = "bloomberg", .feed_id = "bbg"}};
+    const ores::nats::wire_codec codec{ores::nats::wire_format::msgpack};
+    hedgr::session::market::market_tick_stream stream(link, "token",
+        "principal", "tenant", "party", codec);
+    REQUIRE(stream.connect());
+    REQUIRE(stream.subscribe([](const auto&) {}));
+    const auto first = link.subscribed.size();
+    CHECK(watches(link, "bbg"));
+
+    /* Unchanged: the answer keeps what is watched and subscribes nothing. */
+    link.deliver("marketdata.v1.events.routes.updated", route_change("tenant"));
+    REQUIRE(stream.subscribe([](const auto&) {}));
+    CHECK(link.subscribed.size() == first);
+    CHECK(link.feed_reads == 2);
+    CHECK_FALSE(stream.feeds_due(std::chrono::steady_clock::now()));
+
+    /* A feed granted since: the stream watches it. */
+    link.watchable_feeds.push_back({.provider_code = "ice", .feed_id = "ice-1"});
+    link.deliver("marketdata.v1.events.routes.updated", route_change("tenant"));
+    REQUIRE(stream.subscribe([](const auto&) {}));
+    CHECK(link.subscribed.size() > first);
+    CHECK(watches(link, "ice-1"));
+}
+
+TEST_CASE("a failed re-read keeps the feeds watched and falls due again",
+    "[link][tick]") {
+    fake_link link;
+    link.watchable_feeds = {{.provider_code = "bloomberg", .feed_id = "bbg"}};
+    const ores::nats::wire_codec codec{ores::nats::wire_format::msgpack};
+    hedgr::session::market::market_tick_stream stream(link, "token",
+        "principal", "tenant", "party", codec);
+    REQUIRE(stream.connect());
+    REQUIRE(stream.subscribe([](const auto&) {}));
+
+    link.watchable_feeds_error = session::session_error{
+        .code = session::session_errc::timeout, .message = "no answer"};
+    link.deliver("marketdata.v1.events.routes.updated", route_change("tenant"));
+    CHECK_FALSE(stream.subscribe([](const auto&) {}));
+    CHECK(stream.subscribed());
+
+    /* Due again once the backoff ends, and not before. */
+    const auto due_at = stream.feeds_due_at();
+    REQUIRE(due_at.has_value());
+    CHECK_FALSE(stream.feeds_due(*due_at - std::chrono::milliseconds{1}));
+    CHECK(stream.feeds_due(*due_at));
+}
+
+TEST_CASE("ticks are watched even when route changes cannot be heard",
+    "[link][tick]") {
+    fake_link link;
+    link.watchable_feeds = {{.provider_code = "bloomberg", .feed_id = "bbg"}};
+    link.refused_subjects = "marketdata.v1.events.";
+    const ores::nats::wire_codec codec{ores::nats::wire_format::msgpack};
+    hedgr::session::market::market_tick_stream stream(link, "token",
+        "principal", "tenant", "party", codec);
+    REQUIRE(stream.connect());
+
+    REQUIRE(stream.subscribe([](const auto&) {}));
+    CHECK(stream.subscribed());
+    CHECK(watches(link, "bbg"));
+
+    /* Owed a retry of the announcements, after a backoff rather than at once. */
+    const auto due_at = stream.feeds_due_at();
+    REQUIRE(due_at.has_value());
+    CHECK_FALSE(stream.feeds_due(*due_at - std::chrono::milliseconds{1}));
+
+    /* Once the subjects are accepted, the retry listens even though the feeds
+       are unchanged. */
+    link.refused_subjects.clear();
+    const auto before = link.subscribed.size();
+    std::this_thread::sleep_until(*due_at);
+    REQUIRE(stream.subscribe([](const auto&) {}));
+    CHECK(link.subscribed.size() == before + 1 + 6);
+    CHECK_FALSE(stream.feeds_due_at().has_value());
+}
+
+TEST_CASE("a rebuild that fails keeps the old feeds and stays owed",
+    "[link][tick]") {
+    fake_link link;
+    link.watchable_feeds = {{.provider_code = "bloomberg", .feed_id = "bbg"}};
+    const ores::nats::wire_codec codec{ores::nats::wire_format::msgpack};
+    hedgr::session::market::market_tick_stream stream(link, "token",
+        "principal", "tenant", "party", codec);
+    REQUIRE(stream.connect());
+    REQUIRE(stream.subscribe([](const auto&) {}));
+
+    link.watchable_feeds.push_back({.provider_code = "ice", .feed_id = "ice-1"});
+    link.refused_subjects = "marketdata.v1.ops.market_tick";
+    link.deliver("marketdata.v1.events.routes.updated", route_change("tenant"));
+    CHECK_FALSE(stream.subscribe([](const auto&) {}));
+    CHECK(stream.subscribed());
+    REQUIRE(stream.feeds_due_at().has_value());
+    CHECK(stream.feeds_due(*stream.feeds_due_at()));
+}
+
+TEST_CASE("a refused feed read is not asked again until its backoff ends",
+    "[link][tick]") {
+    fake_link link;
+    link.watchable_feeds_error = session::session_error{
+        .code = session::session_errc::read_refused,
+        .message = "the deployment refused the read",
+        .detail = "no party"};
+    const ores::nats::wire_codec codec{ores::nats::wire_format::msgpack};
+    hedgr::session::market::market_tick_stream stream(link, "token",
+        "principal", "tenant", "party", codec);
+    REQUIRE(stream.connect());
+
+    CHECK_FALSE(stream.subscribe([](const auto&) {}));
+    CHECK(stream.last_error() == "the deployment refused the read: no party");
+    CHECK(link.feed_reads == 1);
+
+    /* The actor retries every second; inside the backoff that costs nothing. */
+    for (int i = 0; i < 5; ++i)
+        CHECK_FALSE(stream.subscribe([](const auto&) {}));
+    CHECK(link.feed_reads == 1);
+    CHECK_FALSE(stream.subscribed());
 }

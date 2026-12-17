@@ -23,10 +23,9 @@
 #include "hedgr.runtime/service/session_service.hpp"
 #include "hedgr.runtime/worker/session_actor.hpp"
 #include "hedgr.session/market/tick_stream.hpp"
-#include "ores.logging/boost_severity.hpp"
+#include "ores.logging/logger.hpp"
 #include "support.hpp"
 #include <algorithm>
-#include <boost/log/sources/severity_feature.hpp>
 #include <format>
 #include <string>
 #include <utility>
@@ -85,7 +84,7 @@ void market_feed::attach(std::string_view instance_id,
         entry.session = *session;
     market_streams_.insert_or_assign(running_key(instance_id, account_id),
         std::move(entry));
-    BOOST_LOG_SEV(lg(), ores::logging::info)
+    ORES_LOG_SEV(lg(), ores::logging::info)
         << "Market feed watching '" << instance_id << "' / '" << account_id
         << "'";
 }
@@ -186,7 +185,7 @@ bool market_feed::wanted(const market_stream_entry& entry,
             "and open the series again from the series browser.",
             info->party_id, sessions_.party_id(*session));
         if (series_.failure(series) != why) {
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Not watching series '" << series_.key_of(series)->series_id
                 << "': it belongs to party '" << info->party_id
                 << "' and the session is party '"
@@ -221,7 +220,7 @@ void market_feed::reconcile(market_stream_entry& entry,
         auto canonical = session::market::canonical_series_uri(info->uri);
         if (!canonical) {
             const auto key = series_.key_of(series);
-            BOOST_LOG_SEV(lg(), ores::logging::warn)
+            ORES_LOG_SEV(lg(), ores::logging::warn)
                 << "Not watching series '"
                 << (key ? key->series_id : std::string{"?"})
                 << "' in party '" << info->party_id
@@ -230,13 +229,14 @@ void market_feed::reconcile(market_stream_entry& entry,
         }
         if (!already) {
             const auto key = *series_.key_of(series);
-            BOOST_LOG_SEV(lg(), ores::logging::info)
+            ORES_LOG_SEV(lg(), ores::logging::info)
                 << "Watching series '" << key.series_id << "' as '"
                 << *canonical << "' in party '" << info->party_id << "'";
         }
         watching.push_back(series);
-        targets.push_back(
-            {.series = series, .canonical_uri = std::move(*canonical)});
+        targets.push_back({.series = series,
+            .canonical_uri = std::move(*canonical),
+            .provider_code = info->provider_code});
     }
     if (!entry.stream)
         return;
