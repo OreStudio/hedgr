@@ -368,6 +368,28 @@ struct surface_blueprint final {
 
     /** @brief The output grid's strikes in the deployment's grammar. */
     std::string strikes;
+
+    /** @brief The party it belongs to, or empty when the answer names none. */
+    std::string party_id;
+
+    /**
+     * @brief FX or IR. An IR blueprint names its currency as
+     * @c base_currency and no quote, and its strikes are strike levels.
+     */
+    hedgr::model::domain::surface_kind kind
+        = hedgr::model::domain::surface_kind::fx;
+
+    /** @brief An IR blueprint's swap terms, comma separated. */
+    std::string terms;
+
+    /** @brief An IR blueprint's volatility type, such as normal. */
+    std::string volatility_type;
+
+    /** @brief An IR blueprint's shift. */
+    double shift = 0.0;
+
+    /** @brief The series every publish of the blueprint is written into. */
+    std::string series_id;
 };
 
 /**
@@ -399,6 +421,15 @@ struct surface_grid final {
 
     /** @brief @c expiries.size() * @c strikes.size() volatilities, row-major. */
     std::vector<double> values;
+
+    /** @brief What the read states about the numbers and their publish. */
+    hedgr::model::domain::surface_facts facts;
+
+    /**
+     * @brief An IR surface's swap terms; the values then run expiry by
+     * expiry, term by term, strike by strike. Empty for FX.
+     */
+    std::vector<std::string> terms;
 };
 
 /**
@@ -707,6 +738,26 @@ public:
      * @pre the session is authenticated.
      */
     [[nodiscard]] result<surface_grid> published_fx_vol_surface(
+        std::string_view blueprint_id, std::int64_t as_of_ns) const;
+
+    /**
+     * @brief The IR (swaption) volatility surface blueprints this session sees.
+     *
+     * Pages `refdata.v1.ir_vol_surface_blueprints.list`. Like the FX list, it
+     * answers every party's copy, each naming its party.
+     *
+     * @pre the session is authenticated.
+     */
+    [[nodiscard]] result<std::vector<surface_blueprint>>
+    ir_vol_surface_blueprints(std::uint32_t limit = 100) const;
+
+    /**
+     * @brief The newest IR surface of one blueprint published at or before
+     * @p as_of_ns, as a cube: expiries, terms and strike levels.
+     *
+     * @pre the session is authenticated.
+     */
+    [[nodiscard]] result<surface_grid> published_ir_vol_surface(
         std::string_view blueprint_id, std::int64_t as_of_ns) const;
 
     /**

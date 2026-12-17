@@ -21,6 +21,7 @@
 #define HEDGR_MODEL_DOMAIN_WINDOW_HPP
 
 #include "hedgr.model/domain/session.hpp"
+#include "hedgr.model/domain/surface_kind.hpp"
 #include "hedgr.model/export.hpp"
 #include <chrono>
 #include <cstddef>
@@ -180,9 +181,24 @@ struct vol_surface_state final {
     /** @brief The blueprint the surface is published under. */
     std::string blueprint_id;
 
-    /** @brief The pair's base and quote currencies. */
+    /**
+     * @brief The pair's base and quote currencies; an IR surface names its
+     * currency as the base and no quote.
+     */
     std::string base_currency;
     std::string quote_currency;
+
+    /** @brief FX or IR, which decides the read and the shape. */
+    surface_kind kind = surface_kind::fx;
+
+    /**
+     * @brief An IR surface's volatility type ("nvol", "lognormal", ...) and
+     * shift, as the blueprint stated them. Kept on the window because they
+     * decide how every number is read, and a window restored at start-up
+     * draws before the catalogue that lists the blueprint has loaded.
+     */
+    std::string volatility_type;
+    double shift = 0.0;
 };
 
 /**

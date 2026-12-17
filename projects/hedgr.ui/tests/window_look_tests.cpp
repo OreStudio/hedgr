@@ -40,6 +40,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <sstream>
 #include <functional>
 #include <span>
 #include <string>
@@ -1188,4 +1190,95 @@ TEST_CASE("a surface window draws a mesh, and a sentence when none is published"
         == static_cast<int>(hedgr::ui::widget::view_state::error));
     CHECK(state.traced.reason
         == "No surface of EURUSD_SSVI is published at or before this instant.");
+}
+
+namespace {
+
+/** @brief One tab-separated line, split; an empty line is no fields. */
+std::vector<std::string> fields_of(const std::string& line) {
+    std::vector<std::string> fields;
+    if (line.empty())
+        return fields;
+    std::stringstream in(line);
+    std::string field;
+    while (std::getline(in, field, '\t'))
+        fields.push_back(field);
+    return fields;
+}
+
+}
+
+/*
+ * Hidden from the suite: it paints surfaces a deployment really published.
+ * The live probe in hedgr.session.tests "[.live-party-surface-offer]" writes
+ * each grid it reads into HEDGR_SURFACE_DUMP; this reads the ones named below
+ * and paints each reading of the window into HEDGR_WINDOW_GALLERY.
+ */
+TEST_CASE("live surface capture", "[.live-surface-capture]") {
+    const char* dump = std::getenv("HEDGR_SURFACE_DUMP");
+    const char* out = std::getenv("HEDGR_WINDOW_GALLERY");
+    REQUIRE(dump != nullptr);
+    REQUIRE(out != nullptr);
+
+    for (const std::string name :
+        {"USD-SWAPTION", "USD-SOFR-CAP", "EURUSD_SSVI"}) {
+        std::ifstream in(std::filesystem::path(dump) / (name + ".tsv"));
+        REQUIRE(in.good());
+        std::string text;
+        std::array<std::vector<std::string>, 5> lines;
+        for (auto& line : lines) {
+            std::getline(in, text);
+            line = fields_of(text);
+        }
+        const auto& head = lines[0];
+        REQUIRE(head.size() >= 6);
+        const bool is_ir = head[1] == "ir";
+        std::vector<double> values;
+        for (const auto& value : lines[4])
+            values.push_back(value == "nan"
+                    ? std::numeric_limits<double>::quiet_NaN()
+                    : std::stod(value));
+
+        window_fixture fixture;
+        const auto kind = is_ir ? model::domain::surface_kind::ir
+                                : model::domain::surface_kind::fx;
+        fixture.desk.market.apply_surface_blueprints("i", "a",
+            {model::domain::surface_blueprint{.id = "bp", .name = name,
+                .base_currency = head[2], .quote_currency = head[3],
+                .kind = kind, .volatility_type = head[4],
+                .shift = std::stod(head[5])}});
+        const auto handle = fixture.desk.surfaces.intern("i", "a", "bp");
+        fixture.desk.surfaces.apply_cube(handle, name, head[2], head[3],
+            newest_at_ns, lines[1], lines[2], lines[3], std::move(values),
+            {.model = is_ir ? "live" : "SSVI"});
+        const auto window = fixture.desk.open(
+            model::domain::window_kind::vol_surface,
+            model::domain::vol_surface_state{.label = name,
+                .blueprint_id = "bp", .base_currency = head[2],
+                .quote_currency = head[3], .kind = kind,
+                .volatility_type = head[4], .shift = std::stod(head[5])});
+
+        hedgr::ui::icon::load_ui_fonts(15.0f);
+        ImGui::GetIO().DisplaySize = ImVec2(1000.0f, 700.0f);
+        hedgr::testing::software_raster raster(1000, 700);
+        for (int view = 0; view < 3; ++view) {
+            fixture.state.surface_view_mode = view;
+            for (int i = 0; i < 4; ++i) {
+                auto input = fixture.desk.input();
+                input.wall_now_ns = newest_at_ns;
+                hedgr::testing::frame([&] {
+                    render::render_vol_surface(window, input, fixture.state,
+                        fixture.status, fixture.lock);
+                });
+                raster.update_textures();
+            }
+            raster.draw(*ImGui::GetDrawData(),
+                ImGui::ColorConvertFloat4ToU32(
+                    ImGui::GetStyleColorVec4(ImGuiCol_WindowBg)));
+            static constexpr std::array<const char*, 3> views{"surface",
+                "grid", "smile"};
+            CHECK(raster.write_ppm(std::filesystem::path(out)
+                / std::format("{}-{}.ppm", name, views[static_cast<std::size_t>(view)])));
+        }
+    }
 }

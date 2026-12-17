@@ -20,12 +20,14 @@
 #ifndef HEDGR_MODEL_DOMAIN_MARKET_HPP
 #define HEDGR_MODEL_DOMAIN_MARKET_HPP
 
+#include "hedgr.model/domain/surface_kind.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hedgr::model::domain {
@@ -619,7 +621,88 @@ struct surface_blueprint final {
 
     /** @brief The output grid's strikes as the deployment spells them. */
     std::string strikes;
+
+    /**
+     * @brief The party the blueprint, and every surface published under it,
+     * belongs to.
+     *
+     * The list answers every party's blueprints, one copy per party under the
+     * same name, and a read of another party's copy is refused.
+     */
+    std::string party_id;
+
+    /**
+     * @brief FX or IR. An IR blueprint names its currency as
+     * @c base_currency and no quote, and its strikes are strike levels.
+     */
+    surface_kind kind = surface_kind::fx;
+
+    /** @brief An IR blueprint's swap terms as tenor codes, comma separated. */
+    std::string terms;
+
+    /** @brief An IR blueprint's volatility type, such as normal. */
+    std::string volatility_type;
+
+    /** @brief An IR blueprint's shift, for a shifted lognormal volatility. */
+    double shift = 0.0;
+
+    /**
+     * @brief The series every publish of the blueprint is written into, which
+     * is the series a catalogue row of the surface names as its source.
+     */
+    std::string series_id;
 };
+
+/**
+ * @brief What a published surface's read states about its numbers.
+ *
+ * A column called 25D put is a delta, quoted against spot or forward,
+ * premium adjusted or not: the strike convention and the delta type say
+ * which. The staleness is the deployment's verdict against its own threshold
+ * for the kind, so it is shown and not computed again here.
+ */
+struct surface_facts final {
+    /** @brief The model fitted at each expiry, such as ssvi. */
+    std::string model;
+
+    /** @brief How the strikes are stated, such as delta. */
+    std::string strike_convention;
+
+    /** @brief Which delta the strike columns are, such as spot or forward. */
+    std::string delta_type;
+
+    /**
+     * @brief Whether the read carries the deployment's staleness verdict: an
+     * FX read does, an IR read does not, and a surface without one is judged
+     * by its age instead.
+     */
+    bool stale_stated = false;
+
+    /** @brief Whether the deployment judges the surface stale. */
+    bool stale = false;
+
+    /** @brief When it was published, or 0 when the read names no instant. */
+    std::int64_t published_at_ns = 0;
+
+    /** @brief Who published it, as the deployment names them. */
+    std::string published_by;
+
+    [[nodiscard]] bool operator==(const surface_facts&) const = default;
+};
+
+/**
+ * @brief Whether a session acting as @p party may open @p blueprint.
+ *
+ * A blueprint that names no party is offered: the deployment said nothing
+ * about whose it is, so the read is left to answer. A session whose party is
+ * not known yet is offered every blueprint for the same reason: hiding them
+ * all would say the deployment has none.
+ */
+[[nodiscard]] inline bool party_may_open(const surface_blueprint& blueprint,
+    std::string_view party) {
+    return party.empty() || blueprint.party_id.empty()
+        || blueprint.party_id == party;
+}
 
 /** @brief The three resolutions a live series keeps. */
 enum class market_level : std::uint8_t {

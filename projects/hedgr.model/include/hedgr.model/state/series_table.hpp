@@ -190,8 +190,8 @@ struct HEDGR_MODEL_EXPORT series_catalogue final {
      */
     std::vector<domain::surface_blueprint> surfaces;
 
-    /** @brief Why the surface blueprint read failed, or empty. */
-    std::string surfaces_error;
+    /** @brief Why each kind's blueprint read failed; empty where it answered. */
+    domain::surface_kind_errors surfaces_errors;
 
     /** @brief Where the read stands. */
     catalogue_state state = catalogue_state::unread;
@@ -259,7 +259,7 @@ public:
     void apply_surface_blueprints(std::string_view instance_id,
         std::string_view account_id,
         std::vector<domain::surface_blueprint> blueprints,
-        std::string error = {});
+        domain::surface_kind_errors errors = {});
 
     void apply_published_curves(std::string_view instance_id,
         std::string_view account_id,

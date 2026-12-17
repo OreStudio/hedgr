@@ -193,3 +193,76 @@ Two client-side lessons taken from this, both now in the code:
 - a probe reads as each party a login holds, because a single-party probe
   reports "nothing is published" about a deployment that published forty
   surfaces.
+
+## 2026-12-17: the surface monitor, FX and IR
+
+The story is `docs/plans/surface-monitor.md`. On `brave_hopper` every Acme
+party now holds 44 published surfaces: 35 FX (SSVI) and 9 IR.
+
+| IR kind  | Blueprints                                            | Shape                                     | Volatility |
+|----------|-------------------------------------------------------|-------------------------------------------|------------|
+| Swaption | USD, GBP, HKD                                         | 9 expiries x 4 swap terms x 5 strike levels (-2, -1, ATM, +1, +2) | nvol |
+| Cap      | USD-SOFR, USD-LIBOR-1M/6M, GBP-SONIA, GBP-LIBOR-3M, HKD-HONIA | 10 expiries x 1 term x 7 absolute strikes (0.01 to 0.07) | nvol |
+
+### What the window does now
+
+- **Only the party's own surfaces.** The blueprint lists answer every party's
+  copy, and a read of another party's copy is refused. The chooser offers, and
+  a surface row opens, only the session party's blueprints.
+- **A surface row opens its blueprint by series.** A market-list row of a
+  surface names the series behind it, and a blueprint names the series it
+  publishes into. Names do not meet ("USD swaption SURFACE-USD" is the
+  blueprint `USD-SWAPTION`), the series does: all 44 rows meet their party's
+  blueprint.
+- **The header says what the numbers mean.** FX: pair, model, strike
+  convention, delta type, publish instant and publisher, and STALE when the
+  deployment says so. IR: currency, volatility type and shift, and the grid's
+  shape (expiries by terms by strikes for a swaption cube).
+- **Three readings of one row:** *Surface* (the 3D mesh), *Grid* (the numbers)
+  and *Smile* (one expiry across the strikes; for a swaption, one expiry and
+  one term). A swaption cube is drawn expiry by term at one strike level, ATM
+  by default, chosen in the header.
+- **Units.** A normal (nvol) IR volatility reads in basis points; FX and
+  lognormal volatilities in percent, on every axis and cell.
+- **Unquoted cells.** A cap surface is published as quoted, and each of the
+  six has 1 to 4 cells with no quote. They stay NaN in the model. The header
+  says "N unquoted", the grid shows "none", the smile leaves the point out, and
+  the 3D mesh draws the cell interpolated from its quoted neighbours.
+
+### A crash found by looking
+
+The first paint of a cap surface crashed in `ImPlot3D::SampleColormapU32`.
+ImPlot3D colours a mesh vertex by sampling its colormap at the vertex's height,
+and at NaN the sample index is out of bounds. The app would have crashed the
+moment anyone opened a cap surface. Every unit test passed, because none of
+them drew a gap. The plot builder now gives every gap a finite height and
+marks it (`surface_plot::gap`), and a test pins that no NaN reaches the plot.
+
+### How it was seen
+
+The app itself was not run: its local store is sealed with a master password
+this session does not have. Instead the real window code was driven with real
+data:
+
+1. `hedgr.session.tests "[.live-party-surface-offer]"` against `brave_hopper`,
+   with `HEDGR_SURFACE_DUMP` set, reads every surface each party is offered (all
+   44 read, for each of the four Acme parties) and writes each grid to a file.
+2. `hedgr.ui.tests "[.live-surface-capture]"`, with `HEDGR_SURFACE_DUMP` and
+   `HEDGR_WINDOW_GALLERY` set, loads `USD-SWAPTION`, `USD-SOFR-CAP` and
+   `EURUSD_SSVI` into the surface table and paints each view through
+   `render_vol_surface` with the test raster.
+
+What the captures show:
+
+- [vol-swaption-surface.png](vol-swaption-surface.png): USD swaption at ATM,
+  terms across, expiries deep, 91.5 to 112.4 bp. Short terms sit higher, and
+  the 30Y term falls away.
+- [vol-swaption-smile.png](vol-swaption-smile.png): the 1M by 2Y smile, rising
+  from 108.4 bp at -2 to 117.3 bp at +2.
+- [vol-cap-surface.png](vol-cap-surface.png) and
+  [vol-cap-grid.png](vol-cap-grid.png): USD-SOFR caps, volatility rising with
+  strike at every expiry. The two unquoted cells (1Y at 0.01, 2Y at 0.03) read
+  "none" in the grid, and the header says "2 unquoted".
+
+Still to see in the app itself: the strike-level chooser and the view switch
+under a mouse, and a surface row opening its window from the market list.

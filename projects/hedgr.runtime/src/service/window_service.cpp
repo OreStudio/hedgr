@@ -457,6 +457,9 @@ open_outcome window_service::open(const command::command& cmd) {
         auto& surface = std::get<domain::vol_surface_state>(spec.state);
         surface.base_currency = cmd.base_currency;
         surface.quote_currency = cmd.quote_currency;
+        surface.kind = cmd.surface_kind;
+        surface.volatility_type = cmd.surface_volatility_type;
+        surface.shift = cmd.surface_shift;
     }
     if (cmd.new_window_kind == domain::window_kind::rate_ladder
         && !cmd.currency.empty()) {

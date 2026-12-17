@@ -409,6 +409,19 @@ struct window_ui_state final {
     surface_plot surface_view;
 
     /**
+     * @brief The strike level an IR swaption surface's sheet is drawn at,
+     * as its name; empty draws ATM, or the middle level when none is ATM.
+     */
+    std::string surface_strike_level;
+
+    /** @brief Which reading of a surface is drawn: 0 surface, 1 grid, 2 smile. */
+    int surface_view_mode = 0;
+
+    /** @brief The expiry, and for a swaption cube the term, the smile reads. */
+    std::string surface_smile_expiry;
+    std::string surface_smile_term;
+
+    /**
      * @brief The span, in nanoseconds, the chart last asked history for.
      *
      * Negative until the chart asks. The ask is a command, sent when the span
@@ -445,6 +458,9 @@ struct window_ui_state final {
     /** @brief The volatility surface last chosen in the browser. */
     std::string market_selected_surface_id;
     std::string market_selected_surface_label;
+
+    /** @brief The party the chosen surface was offered for; a switch clears it. */
+    std::string market_selected_surface_party;
 
     /**
      * @brief Why the instrument last double-clicked could not be opened.

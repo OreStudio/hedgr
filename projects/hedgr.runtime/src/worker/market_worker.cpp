@@ -241,14 +241,24 @@ void run_market_read(transport::session_link& link, const read_request& request,
              */
             /*
              * The surface blueprints travel with the catalogue for the curves'
-             * reason: the browser is what opens a surface. A deployment that
-             * publishes none answers with an empty list, which is a fact about
-             * the desk rather than a failure, so it is not logged as one.
+             * reason: the browser is what opens a surface. Both kinds are read,
+             * FX and IR, into one list that names each blueprint's kind. A
+             * deployment that publishes none answers with an empty list, which
+             * is a fact about the desk rather than a failure, so it is not
+             * logged as one. A kind whose read fails leaves the other listed
+             * and says which kind failed.
              */
-            if (const auto surfaces
-                = link.fx_vol_surface_blueprints(surface_blueprint_limit);
-                surfaces) {
-                answer.surface_blueprints.reserve(surfaces->size());
+            using hedgr::model::domain::surface_kind;
+            const auto take = [&](const auto& surfaces, surface_kind kind) {
+                if (!surfaces) {
+                    const auto why = std::format("the {} surfaces could not be "
+                                                 "read: {}",
+                        kind == surface_kind::ir ? "IR" : "FX",
+                        transport::describe(surfaces.error()));
+                    ORES_LOG_SEV(lg(), ores::logging::warn) << why;
+                    answer.surface_blueprints_errors[index_of(kind)] = why;
+                    return;
+                }
                 for (const auto& blueprint : *surfaces) {
                     answer.surface_blueprints.push_back(
                         hedgr::model::domain::surface_blueprint{
@@ -258,15 +268,19 @@ void run_market_read(transport::session_link& link, const read_request& request,
                             .quote_currency = blueprint.quote_currency,
                             .smile_model = blueprint.smile_model,
                             .expiries = blueprint.expiries,
-                            .strikes = blueprint.strikes});
+                            .strikes = blueprint.strikes,
+                            .party_id = blueprint.party_id,
+                            .kind = blueprint.kind,
+                            .terms = blueprint.terms,
+                            .volatility_type = blueprint.volatility_type,
+                            .shift = blueprint.shift,
+                            .series_id = blueprint.series_id});
                 }
-            } else {
-                answer.surface_blueprints_error
-                    = transport::describe(surfaces.error());
-                ORES_LOG_SEV(lg(), ores::logging::warn)
-                    << "The surface blueprint read failed: "
-                    << answer.surface_blueprints_error;
-            }
+            };
+            take(link.fx_vol_surface_blueprints(surface_blueprint_limit),
+                surface_kind::fx);
+            take(link.ir_vol_surface_blueprints(surface_blueprint_limit),
+                surface_kind::ir);
 
             if (const auto curves = link.published_curves(curve_heads_limit);
                 curves) {

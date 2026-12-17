@@ -51,7 +51,9 @@ void run_surface_read(hedgr::session::transport::session_link& link,
               std::chrono::system_clock::now().time_since_epoch())
               .count();
 
-    auto surface = link.published_fx_vol_surface(request.blueprint_id, as_of_ns);
+    auto surface = request.kind == model::domain::surface_kind::ir
+        ? link.published_ir_vol_surface(request.blueprint_id, as_of_ns)
+        : link.published_fx_vol_surface(request.blueprint_id, as_of_ns);
     if (!surface) {
         /*
          * The deployment's own sentence is the one an operator can act on: it
@@ -74,10 +76,13 @@ void run_surface_read(hedgr::session::transport::session_link& link,
     answer.surface_expiries = std::move(surface->expiries);
     answer.surface_strikes = std::move(surface->strikes);
     answer.surface_values = std::move(surface->values);
+    answer.surface_facts = std::move(surface->facts);
+    answer.surface_terms = std::move(surface->terms);
 
     ORES_LOG_SEV(lg(), ores::logging::info)
         << "Surface '" << answer.curve_label << "' read: "
         << answer.surface_expiries.size() << " expiries by "
+        << answer.surface_terms.size() << " terms by "
         << answer.surface_strikes.size() << " strikes, "
         << answer.surface_values.size() << " values";
 }

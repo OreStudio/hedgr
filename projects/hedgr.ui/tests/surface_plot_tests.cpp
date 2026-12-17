@@ -22,6 +22,8 @@
 #include "hedgr.ui/render/surface_plot.hpp"
 #include <catch2/catch_all.hpp>
 #include <cstdint>
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <string>
 #include <vector>
@@ -82,9 +84,9 @@ TEST_CASE("the surface plot flattens the grid into the coordinates a plot takes"
     CHECK(plot.high == 0.13);
 
     /* The axis ticks are the names the blueprint stated, in the grid's order. */
-    CHECK(plot.strike_text
+    CHECK(plot.x_text
         == std::vector<std::string>{"ATM", "25D", "10D"});
-    CHECK(plot.expiry_text == std::vector<std::string>{"1M", "2M"});
+    CHECK(plot.y_text == std::vector<std::string>{"1M", "2M"});
 }
 
 TEST_CASE("the surface plot is rebuilt only when the surface moved",
@@ -134,4 +136,134 @@ TEST_CASE("the surface plot's range ignores values that are not finite",
         *grid.row, grid.surfaces));
     CHECK(plot.low == 0.09);
     CHECK(plot.high == 0.11);
+}
+
+TEST_CASE("an IR cube is drawn expiry by term at one strike level",
+    "[surface][plot][ir]") {
+    /*
+     * Two expiries, two terms, three strike levels. A value encodes its own
+     * place: expiry in the hundreds, term in the tens, strike in the units.
+     */
+    state::surface_table surfaces;
+    const auto handle = surfaces.intern("i", "a", "bp-ir");
+    std::vector<double> values;
+    for (int e = 1; e <= 2; ++e)
+        for (int t = 1; t <= 2; ++t)
+            for (int s = 1; s <= 3; ++s)
+                values.push_back(e * 100 + t * 10 + s);
+    surfaces.apply_cube(handle, "USD-SWAPTION", "USD", "", 1,
+        {"1Y", "2Y"}, {"5Y", "10Y"}, {"-1", "ATM", "+1"}, values);
+    const auto* row = surfaces.get(handle);
+    REQUIRE(row != nullptr);
+    REQUIRE(row->complete());
+
+    render::surface_plot plot;
+    render::update_surface_plot(plot,
+        {.version = surfaces.version(handle), .strike_index = 1}, *row,
+        surfaces);
+    CHECK(std::string{plot.x_title} == "Term");
+    REQUIRE(plot.x_count == 2);
+    REQUIRE(plot.y_count == 2);
+    CHECK(plot.x_text == std::vector<std::string>{"5Y", "10Y"});
+    /* At ATM, the middle level: expiry 1 term 1, then term 2, then expiry 2. */
+    CHECK(plot.zs == std::vector<double>{112, 122, 212, 222});
+
+    /* Another strike level is another sheet of the same cube. */
+    CHECK(render::update_surface_plot(plot,
+        {.version = surfaces.version(handle), .strike_index = 2}, *row,
+        surfaces));
+    CHECK(plot.zs == std::vector<double>{113, 123, 213, 223});
+}
+
+TEST_CASE("an IR surface with one term is drawn strikes across, gaps kept",
+    "[surface][plot][ir]") {
+    /* A cap surface: one term, and a cell the deployment published no quote for. */
+    const auto gap = std::numeric_limits<double>::quiet_NaN();
+    state::surface_table surfaces;
+    const auto handle = surfaces.intern("i", "a", "bp-cap");
+    surfaces.apply_cube(handle, "USD-SOFR-CAP", "USD", "", 1, {"1Y", "2Y"},
+        {"1D"}, {"0.01", "0.02"}, {0.010, gap, 0.012, 0.013});
+    const auto* row = surfaces.get(handle);
+    REQUIRE(row != nullptr);
+
+    render::surface_plot plot;
+    render::update_surface_plot(plot, {.version = surfaces.version(handle)},
+        *row, surfaces);
+    CHECK(std::string{plot.x_title} == "Strike");
+    REQUIRE(plot.x_count == 2);
+    /*
+     * The plot library reads its colour scale out of bounds at a NaN, so the
+     * gap is drawn at its quoted neighbour and marked, and no NaN reaches it.
+     */
+    CHECK(std::ranges::all_of(plot.zs, [](double v) { return std::isfinite(v); }));
+    CHECK(plot.gaps == 1);
+    CHECK(plot.gap == std::vector<std::uint8_t>{0, 1, 0, 0});
+    CHECK(plot.zs[1] == 0.010);
+    CHECK(plot.low == 0.010);
+    CHECK(plot.high == 0.013);
+}
+
+TEST_CASE("a gap is drawn between its quoted neighbours, or down its column",
+    "[surface][plot]") {
+    const auto gap = std::numeric_limits<double>::quiet_NaN();
+    /* Row one has a gap mid-smile; row two is wholly unquoted. */
+    const published grid({"1M", "2M", "3M"}, {"10D", "25D", "ATM"},
+        {0.10, gap, 0.20, gap, gap, gap, 0.30, 0.40, 0.50});
+    REQUIRE(grid.row != nullptr);
+    render::surface_plot plot;
+    render::update_surface_plot(plot, {.version = grid.surfaces.version(grid.handle)},
+        *grid.row, grid.surfaces);
+    CHECK(plot.gaps == 4);
+    CHECK(plot.zs[1] == Catch::Approx(0.15));
+    CHECK(plot.zs[3] == Catch::Approx(0.20));
+    /* Its column holds a quote only below it, so it takes that one. */
+    CHECK(plot.zs[4] == Catch::Approx(0.40));
+    CHECK(plot.zs[5] == Catch::Approx(0.35));
+}
+
+TEST_CASE("a volatility reads in basis points when normal, percent otherwise",
+    "[surface][format]") {
+    char text[32];
+    render::format_volatility(0.0081, text, sizeof(text), true);
+    CHECK(std::string{text} == "81.0 bp");
+    render::format_volatility(0.0428, text, sizeof(text), false);
+    CHECK(std::string{text} == "4.28%");
+    render::format_volatility(std::numeric_limits<double>::quiet_NaN(), text,
+        sizeof(text), true);
+    CHECK(std::string{text} == "none");
+}
+
+TEST_CASE("a flat sheet still has a colour scale to draw with",
+    "[surface][plot]") {
+    /*
+     * The plot library divides by (high - low) to colour a vertex, so a sheet
+     * with one quote, or none, must not reach it with the two equal.
+     */
+    const auto gap = std::numeric_limits<double>::quiet_NaN();
+    const published one({"1M", "2M"}, {"25D", "ATM"}, {gap, 0.09, gap, gap});
+    REQUIRE(one.row != nullptr);
+    render::surface_plot plot;
+    render::update_surface_plot(plot, {.version = one.surfaces.version(one.handle)},
+        *one.row, one.surfaces);
+    CHECK(plot.low < plot.high);
+    CHECK(plot.low < 0.09);
+    CHECK(plot.high > 0.09);
+    CHECK(std::ranges::all_of(plot.zs, [](double v) { return v == 0.09; }));
+
+    const published none({"1M"}, {"25D", "ATM"}, {gap, gap});
+    REQUIRE(none.row != nullptr);
+    render::surface_plot empty;
+    render::update_surface_plot(empty, {.version = none.surfaces.version(none.handle)},
+        *none.row, none.surfaces);
+    CHECK(empty.low < empty.high);
+    CHECK(empty.gaps == 2);
+    CHECK(std::ranges::all_of(empty.zs, [](double v) { return std::isfinite(v); }));
+}
+
+TEST_CASE("a normal volatility type is known in any case", "[surface][format]") {
+    CHECK(render::is_normal_volatility("nvol"));
+    CHECK(render::is_normal_volatility("NVOL"));
+    CHECK(render::is_normal_volatility("Normal"));
+    CHECK_FALSE(render::is_normal_volatility("lognormal"));
+    CHECK_FALSE(render::is_normal_volatility(""));
 }

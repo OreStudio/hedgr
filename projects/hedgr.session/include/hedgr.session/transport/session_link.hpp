@@ -239,6 +239,14 @@ public:
     /** @brief One blueprint's newest surface published at or before an instant. */
     [[nodiscard]] virtual result<surface_grid> published_fx_vol_surface(
         std::string_view blueprint_id, std::int64_t as_of_ns) const = 0;
+
+    /** @brief The IR volatility surface blueprints this session may read. */
+    [[nodiscard]] virtual result<std::vector<surface_blueprint>>
+    ir_vol_surface_blueprints(std::uint32_t limit) const = 0;
+
+    /** @brief One IR blueprint's newest surface at or before an instant. */
+    [[nodiscard]] virtual result<surface_grid> published_ir_vol_surface(
+        std::string_view blueprint_id, std::int64_t as_of_ns) const = 0;
 };
 
 /** @brief Forwards each call to a client it does not own. */
@@ -418,6 +426,17 @@ public:
         std::string_view blueprint_id,
         std::int64_t as_of_ns) const override {
         return client_.published_fx_vol_surface(blueprint_id, as_of_ns);
+    }
+
+    [[nodiscard]] result<std::vector<surface_blueprint>>
+    ir_vol_surface_blueprints(std::uint32_t limit) const override {
+        return client_.ir_vol_surface_blueprints(limit);
+    }
+
+    [[nodiscard]] result<surface_grid> published_ir_vol_surface(
+        std::string_view blueprint_id,
+        std::int64_t as_of_ns) const override {
+        return client_.published_ir_vol_surface(blueprint_id, as_of_ns);
     }
 
 private:

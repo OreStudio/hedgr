@@ -1921,3 +1921,182 @@ TEST_CASE("live parties: which party a deployment publishes a surface for",
     }
     session.disconnect();
 }
+
+namespace {
+
+/**
+ * @brief Writes one read grid where HEDGR_SURFACE_DUMP names, for the UI's
+ * hidden capture to paint with the real window.
+ *
+ * One file per blueprint, one tab-separated line each: the name, the kind,
+ * the currency or pair, the volatility type and shift; then the expiries, the
+ * terms, the strikes and the values, a gap written as "nan".
+ */
+void dump_surface(const hedgr::session::transport::surface_blueprint& blueprint,
+    const hedgr::session::transport::surface_grid& grid) {
+    const char* dir = std::getenv("HEDGR_SURFACE_DUMP");
+    if (dir == nullptr || *dir == '\0')
+        return;
+    std::ofstream out(std::filesystem::path(dir) / (blueprint.name + ".tsv"));
+    const auto line = [&](const auto& items) {
+        for (std::size_t at = 0; at < items.size(); ++at)
+            out << (at == 0 ? "" : "\t") << items[at];
+        out << '\n';
+    };
+    const bool is_ir = blueprint.kind == hedgr::model::domain::surface_kind::ir;
+    out << blueprint.name << '\t' << (is_ir ? "ir" : "fx") << '\t'
+        << blueprint.base_currency << '\t' << blueprint.quote_currency << '\t'
+        << blueprint.volatility_type << '\t' << blueprint.shift << '\n';
+    line(grid.expiries);
+    line(grid.terms);
+    line(grid.strikes);
+    std::vector<std::string> values;
+    for (const auto value : grid.values)
+        values.push_back(std::isnan(value) ? "nan" : std::format("{:.8g}", value));
+    line(values);
+}
+
+}
+
+/**
+ * @brief Every blueprint offered to a party is one that party may read.
+ *
+ * The blueprint list answers every party's copy of each blueprint, and a read
+ * of another party's copy is refused. The browser offers a party only the
+ * blueprints that name it, so each of those must read: a grid, or the
+ * deployment's sentence that nothing is published yet, and never "belongs to
+ * another party".
+ *
+ *     HEDGR_LIVE_PRINCIPAL=tenant_admin@acme_corporation ... "[.live-party-surface-offer]"
+ */
+TEST_CASE("live parties: every surface offered to a party is its own",
+    "[.live-party-surface-offer]") {
+    const auto* url = std::getenv("HEDGR_LIVE_URL");
+    const auto* principal = std::getenv("HEDGR_LIVE_PRINCIPAL");
+    const auto* password = std::getenv("HEDGR_LIVE_PASSWORD");
+    REQUIRE(url != nullptr);
+    REQUIRE(principal != nullptr);
+    REQUIRE(password != nullptr);
+
+    session_options options;
+    options.nats_url = url;
+    if (const auto* prefix = std::getenv("HEDGR_LIVE_PREFIX"))
+        options.subject_prefix = prefix;
+    options.wire_format = "msgpack";
+    if (const auto* ca = std::getenv("HEDGR_LIVE_CA"))
+        options.tls_ca = ca;
+    if (const auto* cert = std::getenv("HEDGR_LIVE_CERT"))
+        options.tls_cert = cert;
+    if (const auto* key = std::getenv("HEDGR_LIVE_KEY"))
+        options.tls_key = key;
+    options.request_timeout = std::chrono::seconds{120};
+
+    session_client session(options);
+    REQUIRE(session.connect());
+    const auto signed_in = session.authenticate(principal, password);
+    REQUIRE(signed_in.has_value());
+    const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+
+    std::size_t offered_total = 0;
+    for (const auto& party : signed_in->parties) {
+        if (!session.switch_party(party.id))
+            continue;
+        auto blueprints = session.fx_vol_surface_blueprints(200);
+        REQUIRE(blueprints.has_value());
+        const auto ir = session.ir_vol_surface_blueprints(200);
+        REQUIRE(ir.has_value());
+        blueprints->insert(blueprints->end(), ir->begin(), ir->end());
+
+        /*
+         * A catalogue row of a surface names the series behind it, and a
+         * blueprint names the series it publishes into: when they meet, the
+         * row opens that blueprint whatever the two are called.
+         */
+        if (const auto instruments = session.list_instruments(); instruments) {
+            std::size_t rows = 0;
+            std::size_t met = 0;
+            for (const auto& instrument : *instruments) {
+                if (instrument.kind != "surface")
+                    continue;
+                ++rows;
+                const auto meets = std::ranges::any_of(instrument.sources,
+                    [&](const auto& source) {
+                        return std::ranges::any_of(*blueprints,
+                            [&](const auto& blueprint) {
+                                return blueprint.series_id == source.series_id
+                                    && blueprint.party_id == party.id;
+                            });
+                    });
+                if (meets)
+                    ++met;
+                else
+                    std::printf("    surface row '%s' (%s) meets no blueprint "
+                                "of the party\n",
+                        instrument.name.c_str(),
+                        instrument.instrument_type.c_str());
+            }
+            std::printf("    %zu of %zu surface rows meet a blueprint by "
+                        "series\n",
+                met, rows);
+        }
+        std::size_t offered = 0;
+        std::size_t grids = 0;
+        for (const auto& blueprint : *blueprints) {
+            if (!blueprint.party_id.empty() && blueprint.party_id != party.id)
+                continue;
+            ++offered;
+            const bool is_ir
+                = blueprint.kind == hedgr::model::domain::surface_kind::ir;
+            const auto surface = is_ir
+                ? session.published_ir_vol_surface(blueprint.id, now_ns)
+                : session.published_fx_vol_surface(blueprint.id, now_ns);
+            if (surface)
+                dump_surface(blueprint, *surface);
+            if (surface && is_ir) {
+                ++grids;
+                const auto nan = std::ranges::count_if(surface->values,
+                    [](double v) { return std::isnan(v); });
+                std::printf("    IR %s ccy=%s type='%s' shift=%g model='%s': "
+                            "%zu expiries x %zu terms x %zu strikes '%s', "
+                            "%zu values, %td gaps\n",
+                    blueprint.name.c_str(), blueprint.base_currency.c_str(),
+                    blueprint.volatility_type.c_str(), blueprint.shift,
+                    surface->facts.model.c_str(), surface->expiries.size(),
+                    surface->terms.size(), surface->strikes.size(),
+                    blueprint.strikes.c_str(), surface->values.size(), nan);
+                /*
+                 * A cap surface is published as quoted, so a cell no quote
+                 * reached is absent from the answer and stays a gap here.
+                 */
+                CHECK(surface->values.size()
+                    == surface->expiries.size() * surface->terms.size()
+                        * surface->strikes.size());
+                continue;
+            }
+            if (surface) {
+                if (grids++ == 0) {
+                    const auto& facts = surface->facts;
+                    std::printf("    %s: model='%s' strikes='%s' delta='%s' "
+                                "stale=%d published_at=%lld by='%s'\n",
+                        blueprint.name.c_str(), facts.model.c_str(),
+                        facts.strike_convention.c_str(),
+                        facts.delta_type.c_str(), facts.stale ? 1 : 0,
+                        static_cast<long long>(facts.published_at_ns),
+                        facts.published_by.c_str());
+                }
+                continue;
+            }
+            INFO(party.name << " " << blueprint.name << ": "
+                            << surface.error().detail);
+            CHECK(surface.error().detail.find("belongs to another party")
+                == std::string::npos);
+        }
+        offered_total += offered;
+        std::printf("  '%s': %zu of %zu blueprints offered, %zu read a grid\n",
+            party.name.c_str(), offered, blueprints->size(), grids);
+    }
+    CHECK(offered_total > 0);
+    session.disconnect();
+}

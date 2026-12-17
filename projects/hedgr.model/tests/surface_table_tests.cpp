@@ -17,6 +17,7 @@
  * Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
  *
  */
+#include "hedgr.model/domain/market.hpp"
 #include "hedgr.model/state/surface_table.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <string>
@@ -155,4 +156,50 @@ TEST_CASE("a surface grid follows the axes it shares", "[surfaces]") {
     CHECK(surfaces.size() == 0);
     CHECK(surfaces.axes() == 0);
     CHECK_FALSE(surfaces.find("i", "a", "blueprint-1").has_value());
+}
+
+TEST_CASE("a party is offered its own copy of a blueprint and no other's",
+    "[surface][party]") {
+    /*
+     * The deployment lists every party's copy of EURUSD_SSVI under one name,
+     * and refuses a read of any copy but the party's own.
+     */
+    using hedgr::model::domain::party_may_open;
+    using hedgr::model::domain::surface_blueprint;
+    const surface_blueprint mine{.id = "b-1", .name = "EURUSD_SSVI",
+        .party_id = "p-acme"};
+    const surface_blueprint theirs{.id = "b-2", .name = "EURUSD_SSVI",
+        .party_id = "p-other"};
+    const surface_blueprint unowned{.id = "b-3", .name = "EURUSD_SSVI"};
+    CHECK(party_may_open(mine, "p-acme"));
+    CHECK_FALSE(party_may_open(theirs, "p-acme"));
+    CHECK(party_may_open(unowned, "p-acme"));
+    /* A session whose party is not known yet is not shown an empty list. */
+    CHECK(party_may_open(theirs, ""));
+}
+
+TEST_CASE("an IR cube keeps each expiry's terms together when it reorders",
+    "[surface][ir]") {
+    /* The expiries arrive 2Y before 1Y; each block of terms moves whole. */
+    surface_table surfaces;
+    const auto handle = surfaces.intern("i", "a", "bp-ir");
+    surfaces.apply_cube(handle, "USD-SWAPTION", "USD", "", 1, {"2Y", "1Y"},
+        {"5Y", "10Y"}, {"ATM"}, {0.25, 0.210, 0.15, 0.110});
+    const auto* row = surfaces.get(handle);
+    REQUIRE(row != nullptr);
+    CHECK(row->terms == 2);
+    CHECK(row->layers() == 2);
+    CHECK(surfaces.axis(row->expiry_axis).pillars
+        == std::vector<std::string>{"1Y", "2Y"});
+    CHECK(surfaces.axis(row->term_axis).pillars
+        == std::vector<std::string>{"5Y", "10Y"});
+    CHECK(row->at(0, 0, 0) == 0.15);
+    CHECK(row->at(0, 1, 0) == 0.110);
+    CHECK(row->at(1, 0, 0) == 0.25);
+    CHECK(row->at(1, 1, 0) == 0.210);
+
+    /* A short answer is a shape with no grid, as for FX. */
+    surfaces.apply_cube(handle, "USD-SWAPTION", "USD", "", 1, {"1Y"},
+        {"5Y", "10Y"}, {"ATM"}, {0.15});
+    CHECK_FALSE(surfaces.get(handle)->complete());
 }

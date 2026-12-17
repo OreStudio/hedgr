@@ -20,11 +20,78 @@
 #include "hedgr.ui/render/surface_plot.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <limits>
 
 namespace hedgr::ui::render {
 
 namespace state = hedgr::model::state;
+
+namespace {
+
+/**
+ * @brief The value a gap at @p at is drawn at, from the quoted points of one
+ * line through it: linear between the nearest quoted neighbours either side,
+ * or the nearest one when the gap is at an end.
+ *
+ * @p value_of reads the line's @p count points; NaN when none is quoted.
+ */
+template <typename Read>
+double interpolate_line(std::size_t at, std::size_t count, Read value_of) {
+    std::size_t before = at;
+    while (before > 0 && !std::isfinite(value_of(before - 1)))
+        --before;
+    std::size_t after = at + 1;
+    while (after < count && !std::isfinite(value_of(after)))
+        ++after;
+    const bool has_before = before > 0;
+    const bool has_after = after < count;
+    if (has_before && has_after) {
+        const auto left = before - 1;
+        const auto share = static_cast<double>(at - left)
+            / static_cast<double>(after - left);
+        return value_of(left) + share * (value_of(after) - value_of(left));
+    }
+    if (has_before)
+        return value_of(before - 1);
+    if (has_after)
+        return value_of(after);
+    return std::numeric_limits<double>::quiet_NaN();
+}
+
+/**
+ * @brief Gives every gap of the sheet a finite value, and marks it.
+ *
+ * Along its row first, because a smile is the line a volatility is quoted
+ * on; down its column when the whole row is unquoted; the low end of the
+ * scale when the sheet has nothing to borrow from.
+ */
+void fill_gaps(surface_plot& plot, std::size_t columns, std::size_t rows) {
+    const auto& quoted = plot.zs;
+    std::vector<double> drawn = quoted;
+    plot.gap.assign(quoted.size(), 0);
+    plot.gaps = 0;
+    for (std::size_t at = 0; at < rows; ++at) {
+        for (std::size_t column = 0; column < columns; ++column) {
+            const auto vertex = at * columns + column;
+            if (std::isfinite(quoted[vertex]))
+                continue;
+            ++plot.gaps;
+            plot.gap[vertex] = 1;
+            auto value = interpolate_line(column, columns,
+                [&](std::size_t c) { return quoted[at * columns + c]; });
+            if (!std::isfinite(value))
+                value = interpolate_line(at, rows,
+                    [&](std::size_t r) { return quoted[r * columns + column]; });
+            drawn[vertex] = std::isfinite(value) ? value : plot.low;
+        }
+    }
+    plot.zs = std::move(drawn);
+}
+
+}
 
 bool update_surface_plot(surface_plot& plot, const surface_plot_key& key,
     const state::surface_row& row, const state::surface_table& surfaces) {
@@ -36,35 +103,48 @@ bool update_surface_plot(surface_plot& plot, const surface_plot_key& key,
     plot.y_count = 0;
     plot.low = 0.0;
     plot.high = 0.0;
+    plot.gap.clear();
+    plot.gaps = 0;
     if (!row.complete())
         return true;
 
-    const auto columns = row.columns;
+    /*
+     * Which sheet of the grid is drawn. A surface with one block per expiry -
+     * every FX surface, and an IR cap surface - is drawn strikes across. An IR
+     * swaption surface is a cube, and a swaption desk reads it as expiry by
+     * term at one strike level, so its terms run across and the strike level
+     * is the key's.
+     */
+    const bool by_term = row.layers() > 1;
+    const auto strike = std::min(key.strike_index,
+        row.columns == 0 ? std::size_t{0} : row.columns - 1);
+    const auto columns = by_term ? row.layers() : row.columns;
     const auto rows = row.rows;
     plot.x_count = columns;
     plot.y_count = rows;
+    plot.x_title = by_term ? "Term" : "Strike";
+    plot.y_title = "Expiry";
 
     const auto vertices = columns * rows;
     plot.xs.resize(vertices);
     plot.ys.resize(vertices);
     plot.zs.resize(vertices);
+    auto low = std::numeric_limits<double>::max();
+    auto high = std::numeric_limits<double>::lowest();
     for (std::size_t at = 0; at < rows; ++at) {
         for (std::size_t column = 0; column < columns; ++column) {
             const auto vertex = at * columns + column;
+            const auto value = by_term ? row.at(at, column, strike)
+                                       : row.at(at, 0, column);
             plot.xs[vertex] = static_cast<double>(column);
             plot.ys[vertex] = static_cast<double>(at);
-            plot.zs[vertex] = row.at(at, column);
+            plot.zs[vertex] = value;
+            /* The colour scale spans the sheet, and only values it can draw. */
+            if (std::isfinite(value)) {
+                low = std::min(low, value);
+                high = std::max(high, value);
+            }
         }
-    }
-
-    /* The colour scale spans the grid, and only the values it can draw. */
-    auto low = std::numeric_limits<double>::max();
-    auto high = std::numeric_limits<double>::lowest();
-    for (const auto value : row.values) {
-        if (!std::isfinite(value))
-            continue;
-        low = std::min(low, value);
-        high = std::max(high, value);
     }
     if (low > high) {
         low = 0.0;
@@ -72,6 +152,18 @@ bool update_surface_plot(surface_plot& plot, const surface_plot_key& key,
     }
     plot.low = low;
     plot.high = high;
+    fill_gaps(plot, columns, rows);
+
+    /*
+     * The plot library colours a vertex at (z - low) / (high - low), which is
+     * NaN on a flat sheet - one quote, or none - and reads its colormap out of
+     * bounds just as a NaN height does. A flat sheet gets a scale around it.
+     */
+    if (plot.high <= plot.low) {
+        const auto pad = std::max(std::abs(plot.low) * 0.01, 1e-6);
+        plot.low -= pad;
+        plot.high += pad;
+    }
 
     /*
      * The axis ticks are the grid's own labels: a strike is a name, not a
@@ -79,31 +171,48 @@ bool update_surface_plot(surface_plot& plot, const surface_plot_key& key,
      * blueprint called it. The text is copied because the plot library keeps
      * the pointers for as long as it draws, and a rebuild may replace the axis.
      */
-    const auto& strikes = surfaces.axis(row.strike_axis);
+    const auto& across = surfaces.axis(by_term ? row.term_axis : row.strike_axis);
     const auto& expiries = surfaces.axis(row.expiry_axis);
-    plot.strike_at.resize(columns);
-    plot.strike_text.resize(columns);
+    plot.x_at.resize(columns);
+    plot.x_text.resize(columns);
     for (std::size_t column = 0; column < columns; ++column) {
-        plot.strike_at[column] = static_cast<double>(column);
-        plot.strike_text[column] = column < strikes.pillars.size()
-            ? strikes.pillars[column]
+        plot.x_at[column] = static_cast<double>(column);
+        plot.x_text[column] = column < across.pillars.size()
+            ? across.pillars[column]
             : std::string{};
     }
-    plot.expiry_at.resize(rows);
-    plot.expiry_text.resize(rows);
+    plot.y_at.resize(rows);
+    plot.y_text.resize(rows);
     for (std::size_t at = 0; at < rows; ++at) {
-        plot.expiry_at[at] = static_cast<double>(at);
-        plot.expiry_text[at] = at < expiries.pillars.size()
+        plot.y_at[at] = static_cast<double>(at);
+        plot.y_text[at] = at < expiries.pillars.size()
             ? expiries.pillars[at]
             : std::string{};
     }
-    plot.strike_labels.resize(columns);
+    plot.x_labels.resize(columns);
     for (std::size_t column = 0; column < columns; ++column)
-        plot.strike_labels[column] = plot.strike_text[column].c_str();
-    plot.expiry_labels.resize(rows);
+        plot.x_labels[column] = plot.x_text[column].c_str();
+    plot.y_labels.resize(rows);
     for (std::size_t at = 0; at < rows; ++at)
-        plot.expiry_labels[at] = plot.expiry_text[at].c_str();
+        plot.y_labels[at] = plot.y_text[at].c_str();
     return true;
+}
+
+int format_volatility(double value, char* buffer, int size, bool normal) {
+    const auto room = static_cast<std::size_t>(size);
+    if (!std::isfinite(value))
+        return std::snprintf(buffer, room, "none");
+    return normal ? std::snprintf(buffer, room, "%.1f bp", value * 1e4)
+                  : std::snprintf(buffer, room, "%.2f%%", value * 100.0);
+}
+
+bool is_normal_volatility(std::string_view type) {
+    const auto same = [&](std::string_view name) {
+        return std::ranges::equal(type, name, [](char a, char b) {
+            return std::tolower(static_cast<unsigned char>(a)) == b;
+        });
+    };
+    return same("nvol") || same("normal");
 }
 
 }
