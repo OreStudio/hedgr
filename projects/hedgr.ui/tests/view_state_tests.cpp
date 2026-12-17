@@ -1017,3 +1017,31 @@ TEST_CASE("view state capture", "[.gallery]") {
     raster.draw(*ImGui::GetDrawData(), IM_COL32(15, 20, 32, 255));
     CHECK(raster.write_ppm(std::filesystem::path(out) / "view-state.ppm"));
 }
+
+TEST_CASE("a surface states its model, its strikes and the deployment's verdict",
+    "[view_state][surfaces]") {
+    hedgr::testing::headless_imgui imgui;
+    theme::apply_theme();
+    hedgr::testing::desk desk;
+    desk.sessions.set_status(desk.session, session_status::authenticated);
+    const auto window = desk.open(window_kind::vol_surface,
+        model::domain::vol_surface_state{.label = "EURUSD_SSVI",
+            .blueprint_id = "blueprint-1", .base_currency = "EUR",
+            .quote_currency = "USD"});
+    const auto handle = desk.surfaces.intern("i", "a", "blueprint-1");
+    desk.surfaces.apply(handle, "EURUSD_SSVI", "EUR", "USD",
+        1'760'000'000'000'000'000, {"1W", "1M"}, {"DEL/Spot/Put/25", "ATM"},
+        {0.09, 0.08, 0.10, 0.09},
+        model::domain::surface_facts{.model = "ssvi",
+            .strike_convention = "delta", .delta_type = "spot",
+            .stale = true, .published_at_ns = 1'760'000'000'000'000'000,
+            .published_by = "tenant_admin"});
+    render::window_ui_state state;
+    const auto frame = window_frame(desk, window, state);
+    CHECK(frame.says("ssvi"));
+    CHECK(frame.says("delta"));
+    CHECK(frame.says("spot"));
+    CHECK(frame.says("tenant_admin"));
+    /* The badge and the foot both carry the deployment's verdict. */
+    CHECK(frame.says("STALE"));
+}

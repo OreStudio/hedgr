@@ -133,7 +133,8 @@ std::size_t surface_table::intern_axis(
 void surface_table::apply(surface_handle h, std::string label,
     std::string base_currency, std::string quote_currency,
     std::int64_t as_of_ns, std::vector<std::string> expiries,
-    std::vector<std::string> strikes, std::vector<double> values) {
+    std::vector<std::string> strikes, std::vector<double> values,
+    domain::surface_facts facts) {
     auto* row = get(h);
     if (row == nullptr)
         return;
@@ -173,6 +174,7 @@ void surface_table::apply(surface_handle h, std::string label,
     row->rows = rows;
     row->columns = columns;
     row->values = std::move(permuted);
+    row->facts = std::move(facts);
     row->error.clear();
     row->state = surface_state::ready;
     row->version = ++version_;

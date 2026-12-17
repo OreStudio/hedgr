@@ -736,7 +736,7 @@ bool read_service::apply(const model::event::event& ev) {
         if (ev.message.empty()) {
             surfaces_.apply(handle, ev.curve_label, ev.base_currency,
                 ev.quote_currency, ev.surface_as_of_ns, ev.surface_expiries,
-                ev.surface_strikes, ev.surface_values);
+                ev.surface_strikes, ev.surface_values, ev.surface_facts);
         } else {
             surfaces_.fail(handle, ev.message);
         }

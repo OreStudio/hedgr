@@ -632,6 +632,36 @@ struct surface_blueprint final {
 };
 
 /**
+ * @brief What a published surface's read states about its numbers.
+ *
+ * A column called 25D put is a delta, quoted against spot or forward,
+ * premium adjusted or not: the strike convention and the delta type say
+ * which. The staleness is the deployment's verdict against its own threshold
+ * for the kind, so it is shown and not computed again here.
+ */
+struct surface_facts final {
+    /** @brief The model fitted at each expiry, such as ssvi. */
+    std::string model;
+
+    /** @brief How the strikes are stated, such as delta. */
+    std::string strike_convention;
+
+    /** @brief Which delta the strike columns are, such as spot or forward. */
+    std::string delta_type;
+
+    /** @brief Whether the deployment judges the surface stale. */
+    bool stale = false;
+
+    /** @brief When it was published, or 0 when the read names no instant. */
+    std::int64_t published_at_ns = 0;
+
+    /** @brief Who published it, as the deployment names them. */
+    std::string published_by;
+
+    [[nodiscard]] bool operator==(const surface_facts&) const = default;
+};
+
+/**
  * @brief Whether a session acting as @p party may open @p blueprint.
  *
  * A blueprint that names no party is offered: the deployment said nothing

@@ -403,6 +403,7 @@ struct event final {
     std::vector<std::string> surface_expiries;
     std::vector<std::string> surface_strikes;
     std::vector<double> surface_values;
+    domain::surface_facts surface_facts;
 
     /**
      * @brief One currency's rate ladder, for @c rate_ladder.

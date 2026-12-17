@@ -997,6 +997,17 @@ result<surface_grid> session_client::published_fx_vol_surface(
             answer->as_of.time_since_epoch())
                             .count();
         grid.publish_id = answer->publish_request_id;
+        grid.facts = hedgr::model::domain::surface_facts{
+            .model = answer->model,
+            .strike_convention = answer->strike_convention,
+            .delta_type = answer->delta_type,
+            .stale = answer->stale,
+            .published_at_ns = answer->published_at
+                ? std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      answer->published_at->time_since_epoch())
+                      .count()
+                : 0,
+            .published_by = answer->published_by};
         grid.expiries = answer->grid.expiries;
         grid.strikes = answer->grid.strikes;
         grid.values.reserve(answer->grid.points.size());

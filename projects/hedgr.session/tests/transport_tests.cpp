@@ -1978,7 +1978,16 @@ TEST_CASE("live parties: every surface offered to a party is its own",
             const auto surface
                 = session.published_fx_vol_surface(blueprint.id, now_ns);
             if (surface) {
-                ++grids;
+                if (grids++ == 0) {
+                    const auto& facts = surface->facts;
+                    std::printf("    %s: model='%s' strikes='%s' delta='%s' "
+                                "stale=%d published_at=%lld by='%s'\n",
+                        blueprint.name.c_str(), facts.model.c_str(),
+                        facts.strike_convention.c_str(),
+                        facts.delta_type.c_str(), facts.stale ? 1 : 0,
+                        static_cast<long long>(facts.published_at_ns),
+                        facts.published_by.c_str());
+                }
                 continue;
             }
             INFO(party.name << " " << blueprint.name << ": "

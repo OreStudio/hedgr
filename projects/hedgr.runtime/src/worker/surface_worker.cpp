@@ -74,6 +74,7 @@ void run_surface_read(hedgr::session::transport::session_link& link,
     answer.surface_expiries = std::move(surface->expiries);
     answer.surface_strikes = std::move(surface->strikes);
     answer.surface_values = std::move(surface->values);
+    answer.surface_facts = std::move(surface->facts);
 
     ORES_LOG_SEV(lg(), ores::logging::info)
         << "Surface '" << answer.curve_label << "' read: "

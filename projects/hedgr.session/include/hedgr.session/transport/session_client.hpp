@@ -402,6 +402,9 @@ struct surface_grid final {
 
     /** @brief @c expiries.size() * @c strikes.size() volatilities, row-major. */
     std::vector<double> values;
+
+    /** @brief What the read states about the numbers and their publish. */
+    hedgr::model::domain::surface_facts facts;
 };
 
 /**

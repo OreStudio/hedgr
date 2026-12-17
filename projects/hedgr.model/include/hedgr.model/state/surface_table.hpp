@@ -20,6 +20,7 @@
 #ifndef HEDGR_MODEL_STATE_SURFACE_TABLE_HPP
 #define HEDGR_MODEL_STATE_SURFACE_TABLE_HPP
 
+#include "hedgr.model/domain/market.hpp"
 #include "hedgr.model/export.hpp"
 #include "hedgr.model/state/curve_table.hpp"
 #include <cstddef>
@@ -87,6 +88,9 @@ struct surface_row final {
     /** @brief @c rows * @c columns volatilities, row-major. */
     std::vector<double> values;
 
+    /** @brief What the read stated about the numbers and their publish. */
+    domain::surface_facts facts;
+
     surface_state state = surface_state::unread;
 
     /** @brief Bumped by every write, so a plot rebuilds only when it moved. */
@@ -143,11 +147,12 @@ public:
      * @param expiries the row names, in drawing order.
      * @param strikes the column names, in drawing order.
      * @param values row-major, @c expiries.size() * @c strikes.size() long.
+     * @param facts what the read stated about the numbers and their publish.
      */
     void apply(surface_handle h, std::string label, std::string base_currency,
         std::string quote_currency, std::int64_t as_of_ns,
         std::vector<std::string> expiries, std::vector<std::string> strikes,
-        std::vector<double> values);
+        std::vector<double> values, domain::surface_facts facts = {});
 
     /** @brief Records a failed read and keeps whatever was held before. */
     void fail(surface_handle h, std::string message);

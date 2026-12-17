@@ -89,6 +89,47 @@ void draw_surface(surface_plot& plot, const surface_plot_key& key,
     }
 }
 
+/**
+ * @brief The line that says what the numbers mean and where they came from.
+ *
+ * A strike column is only a number once its convention and delta type are
+ * known, so these sit above the surface rather than in a tooltip. A fact the
+ * read did not state is left out rather than drawn as a blank.
+ */
+void draw_surface_facts(const model::state::surface_row& row) {
+    const auto& facts = row.facts;
+    bool first = true;
+    const auto fact = [&](const char* name, const char* help,
+                          const std::string& value) {
+        if (value.empty())
+            return;
+        if (!first)
+            ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 2.0f);
+        first = false;
+        widget::caption(name, help);
+        ImGui::SameLine();
+        ImGui::TextUnformatted(value.c_str());
+    };
+    ImGui::AlignTextToFramePadding();
+    fact("Model", "The model fitted at each expiry.", facts.model);
+    fact("Strikes", "How the strike columns are stated.",
+        facts.strike_convention);
+    fact("Delta", "Which delta a strike column is.", facts.delta_type);
+    if (facts.published_at_ns > 0) {
+        fact("Published", "When the surface was published.",
+            as_of_text(facts.published_at_ns));
+        if (!facts.published_by.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("by %s", facts.published_by.c_str());
+        }
+    }
+    if (facts.stale) {
+        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 2.0f);
+        widget::value_pill("STALE");
+        ImGui::SetItemTooltip("The deployment judges this surface stale.");
+    }
+}
+
 }
 
 void render_vol_surface(window_handle handle, const render_input& input,
@@ -138,10 +179,17 @@ void render_vol_surface(window_handle handle, const render_input& input,
     trace_view_state("volatility surface", window->label, foot.identity, state,
         verdict);
 
-    set_health_foot(foot,
-        hedgr::model::domain::assess_data_health(row != nullptr ? row->as_of_ns : 0,
-            input.wall_now_ns, hedgr::model::domain::fx_health_thresholds),
-        row != nullptr ? row->as_of_ns : 0, input.wall_now_ns, reading);
+    /*
+     * Staleness is the deployment's verdict against its threshold for the
+     * kind. A published surface is not a tick stream, so the client's own age
+     * thresholds would judge it by the wrong clock.
+     */
+    using hedgr::model::domain::data_health;
+    const auto health = !has_grid ? data_health::unavailable
+        : row->facts.stale        ? data_health::stale
+                                  : data_health::live;
+    set_health_foot(foot, health, row != nullptr ? row->as_of_ns : 0,
+        input.wall_now_ns, reading);
     widget::set_view_foot(foot, verdict);
 
     ImGui::AlignTextToFramePadding();
@@ -167,6 +215,8 @@ void render_vol_surface(window_handle handle, const render_input& input,
      * and the flag that stands for the instrument is the one it is quoted from.
      */
     draw_series_flags(input, *session, {window->base_currency, window->quote_currency});
+    if (has_grid)
+        draw_surface_facts(*row);
 
     const float foot_height = widget::status_foot_height(status, foot);
     const ImVec2 available = ImGui::GetContentRegionAvail();

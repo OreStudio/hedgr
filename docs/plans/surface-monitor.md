@@ -26,8 +26,33 @@ Acme:
 So the window can now be checked against real grids, and as it stands the
 Surface chooser mostly offers surfaces that are refused when opened.
 
+## Two kinds: FX and IR
+
+The window serves both kinds of volatility surface a party publishes. They
+share the as-of rule, the party scoping and the publish facts, and differ in
+shape:
+
+| | FX | IR (swaption) |
+|-|----|---------------|
+| Blueprint list | `refdata.v1.fx_vol_surface_blueprints.list` | `refdata.v1.ir_vol_surface_blueprints.list` |
+| Read | `marketdata.v1.ops.get_published_fx_vol_surface` | `marketdata.v1.ops.get_published_ir_vol_surface` |
+| Identity | a pair | a currency, a volatility type (normal or lognormal) and a shift |
+| Axes | expiry by strike | expiry by swap term by strike level |
+| Strike meaning | convention and delta type, on the read | strike levels relative to the forward |
+| Staleness | the read's verdict | not on the read |
+
+An IR surface is a cube, so the window shows one sheet of it at a time: expiry
+by term at one strike level (ATM by default), which is how a swaption desk
+reads it. The smile of an IR surface is one expiry and one term across the
+strike levels. An FX surface is a cube with one term, so the same model holds
+both. OreStudio's provisioning gives each Acme party one IR surface
+(USD-SWAPTION, normal volatility) beside its 35 FX surfaces.
+
 ## Acceptance
 
+0. **FX and IR surfaces both open.** Every acceptance line below holds for an
+   FX surface and for an IR (swaption) surface, except the stale verdict and
+   the strike convention, which only the FX read states.
 1. **Only the party's own surfaces are offered.** The Surface chooser and a
    `surface` instrument row open a blueprint of the session's party, never
    another party's copy of the same name. Switching party switches the list.
@@ -53,7 +78,7 @@ Surface chooser mostly offers surfaces that are refused when opened.
 - A surface's history, or a comparison between two as-ofs.
 - The rest of the pair's option convention (the switch tenor and the like),
   which lives on `refdata.v1.fx_option_conventions` and is not on this read.
-- Interest rate volatility surfaces.
+- Other volatility kinds (cap and floor, equity, commodity, credit).
 
 ## Steps
 
@@ -66,9 +91,16 @@ Each step lands on its own with the suites green.
 2. **What the read states.** Carry the model, the strike convention, the delta
    type, the staleness verdict, and the publish instant and publisher from the
    read into `surface_row`, and draw them in the header, with the stale badge.
-3. **The grid and the smile.** The window gains a view switch: *Surface* (the
+3. **IR surfaces.** Read the IR blueprints beside the FX ones, each blueprint
+   carrying its kind, and read an IR surface through its own operation. The
+   surface table holds a cube (expiry, term, strike); an FX surface is a cube
+   with one term. The window names the kind's identity (pair, or currency with
+   volatility type and shift) and, for IR, offers the strike level whose sheet
+   is drawn.
+4. **The grid and the smile.** The window gains a view switch: *Surface* (the
    3D mesh), *Grid* (the table) and *Smile* (one expiry's row, with an expiry
-   chooser). The grid and the smile are views of the row already held.
-4. **Seen running.** Open a published surface in the app against
+   chooser, and for IR a term chooser). The grid and the smile are views of
+   the row already held.
+5. **Seen running.** Open a published surface in the app against
    `brave_hopper`, check each view, and record what was seen in
    `docs/verification/volatility-surfaces.md`.
