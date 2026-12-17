@@ -177,10 +177,19 @@ bool update_surface_plot(surface_plot& plot, const surface_plot_key& key,
     plot.x_text.resize(columns);
     for (std::size_t column = 0; column < columns; ++column) {
         plot.x_at[column] = static_cast<double>(column);
-        plot.x_text[column] = column < across.pillars.size()
-            ? across.pillars[column]
-            : std::string{};
+        const auto name = column < across.pillars.size()
+            ? std::string_view{across.pillars[column]}
+            : std::string_view{};
+        plot.x_text[column]
+            = by_term ? std::string{name} : short_strike_label(name);
     }
+    const auto& strike_names = surfaces.axis(row.strike_axis).pillars;
+    plot.strike_text.clear();
+    for (const auto& name : strike_names)
+        plot.strike_text.push_back(short_strike_label(name));
+    plot.strike_labels.clear();
+    for (const auto& text : plot.strike_text)
+        plot.strike_labels.push_back(text.c_str());
     plot.y_at.resize(rows);
     plot.y_text.resize(rows);
     for (std::size_t at = 0; at < rows; ++at) {
@@ -224,6 +233,22 @@ ImPlot3DQuat orbit_surface(const ImPlot3DQuat& rotation, ImVec2 delta) {
     auto turned = tilt * rotation * spin;
     turned.Normalize();
     return turned;
+}
+
+std::string short_strike_label(std::string_view name) {
+    /* DEL/<delta type>/<Put|Call>/<delta>, exactly four parts. */
+    std::vector<std::string_view> parts;
+    for (std::size_t start = 0;;) {
+        const auto slash = name.find('/', start);
+        parts.push_back(name.substr(start, slash - start));
+        if (slash == std::string_view::npos)
+            break;
+        start = slash + 1;
+    }
+    if (parts.size() != 4 || parts[0] != "DEL" || parts[3].empty()
+        || (parts[2] != "Put" && parts[2] != "Call"))
+        return std::string{name};
+    return std::string{parts[3]} + "\u0394" + (parts[2] == "Put" ? "P" : "C");
 }
 
 }

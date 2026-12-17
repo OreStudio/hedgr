@@ -218,7 +218,8 @@ std::size_t choose_on_axis(const char* id, const char* caption,
  * wing to call wing in the blueprint's order. A swaption cube's smile is one
  * expiry and one term across the strike levels.
  */
-void draw_surface_smile(const model::state::surface_row& row,
+void draw_surface_smile(const surface_plot& plot,
+    const model::state::surface_row& row,
     const model::state::surface_table& surfaces, window_ui_state& state,
     bool normal) {
     const auto& expiries = surfaces.axis(row.expiry_axis);
@@ -234,7 +235,8 @@ void draw_surface_smile(const model::state::surface_row& row,
             "The swap term whose smile is drawn.", surfaces.axis(row.term_axis),
             state.surface_smile_term);
     }
-    if (expiry >= row.rows || term >= row.layers() || strikes.pillars.empty())
+    if (expiry >= row.rows || term >= row.layers() || strikes.pillars.empty()
+        || plot.strike_labels.size() < row.columns)
         return;
 
     const auto* values
@@ -263,7 +265,7 @@ void draw_surface_smile(const model::state::surface_row& row,
             ImPlotFlags_NoLegend | ImPlotFlags_NoTitle)) {
         ImPlot::SetupAxes("Strike", "Volatility");
         ImPlot::SetupAxisTicks(ImAxis_X1, strikes.positions.data(), count,
-            strikes.labels.data());
+            plot.strike_labels.data());
         ImPlot::SetupAxisLimits(ImAxis_X1, -0.5,
             static_cast<double>(count) - 0.5, ImGuiCond_Always);
         ImPlot::SetupAxisLimits(ImAxis_Y1, low - pad, high + pad,
@@ -524,7 +526,10 @@ void render_vol_surface(window_handle handle, const render_input& input,
                 draw_surface_grid(state.surface_view, normal);
                 break;
             case 2:
-                draw_surface_smile(*row, input.surfaces, state, normal);
+                update_surface_plot(state.surface_view, key, *row,
+                    input.surfaces);
+                draw_surface_smile(state.surface_view, *row, input.surfaces,
+                    state, normal);
                 break;
             default:
                 draw_surface(state.surface_view, key, *row, input.surfaces,

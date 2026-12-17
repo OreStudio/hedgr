@@ -291,3 +291,30 @@ TEST_CASE("a sideways drag orbits the surface about its vertical axis",
     const auto tilted = render::orbit_surface(start, ImVec2(0.0f, 40.0f));
     CHECK(up_of(tilted).z != Catch::Approx(before.z).margin(1e-3));
 }
+
+TEST_CASE("a delta strike is written as a desk writes it", "[surface][plot][strike]") {
+    CHECK(render::short_strike_label("DEL/PaSpot/Put/25") == "25\u0394P");
+    CHECK(render::short_strike_label("DEL/Spot/Call/10") == "10\u0394C");
+    CHECK(render::short_strike_label("DEL/PaFwd/Put/10") == "10\u0394P");
+    /* Anything else is the deployment's own name. */
+    CHECK(render::short_strike_label("ATM") == "ATM");
+    CHECK(render::short_strike_label("0.03") == "0.03");
+    CHECK(render::short_strike_label("+1") == "+1");
+    CHECK(render::short_strike_label("DEL/Spot/Straddle/25") == "DEL/Spot/Straddle/25");
+    CHECK(render::short_strike_label("DEL/Spot/Put") == "DEL/Spot/Put");
+    CHECK(render::short_strike_label("DEL/Spot/Put/25/x") == "DEL/Spot/Put/25/x");
+}
+
+TEST_CASE("the surface's strike ticks are the short names", "[surface][plot][strike]") {
+    const published grid({"1M"},
+        {"DEL/PaSpot/Put/25", "ATM", "DEL/PaSpot/Call/25"}, {0.10, 0.09, 0.11});
+    REQUIRE(grid.row != nullptr);
+    render::surface_plot plot;
+    render::update_surface_plot(plot, {.version = grid.surfaces.version(grid.handle)},
+        *grid.row, grid.surfaces);
+    const std::vector<std::string> expected{"25\u0394P", "ATM", "25\u0394C"};
+    CHECK(plot.x_text == expected);
+    CHECK(plot.strike_text == expected);
+    REQUIRE(plot.strike_labels.size() == 3);
+    CHECK(std::string{plot.strike_labels[0]} == "25\u0394P");
+}

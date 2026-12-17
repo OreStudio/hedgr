@@ -96,6 +96,14 @@ struct surface_plot final {
     std::vector<std::string> x_text;
     std::vector<const char*> x_labels;
 
+    /**
+     * @brief Every strike's short name, in the grid's order, whichever axis
+     * runs across: the smile reads them, and a swaption cube draws terms
+     * across while its smile still runs over the strike levels.
+     */
+    std::vector<std::string> strike_text;
+    std::vector<const char*> strike_labels;
+
     /** @brief Where each expiry label sits on the y axis. */
     std::vector<double> y_at;
     std::vector<std::string> y_text;
@@ -155,6 +163,15 @@ HEDGR_UI_EXPORT int format_volatility(double value, char* buffer, int size,
  */
 [[nodiscard]] HEDGR_UI_EXPORT ImPlot3DQuat orbit_surface(
     const ImPlot3DQuat& rotation, ImVec2 delta);
+
+/**
+ * @brief A strike's name as a desk writes it on an axis: "DEL/PaSpot/Put/25"
+ * is "25\u0394P", a call "25\u0394C". The delta type is left out because the
+ * window's header states it once for the whole surface; any other name -
+ * "ATM", an absolute strike, an IR strike level - is returned as it is.
+ */
+[[nodiscard]] HEDGR_UI_EXPORT std::string short_strike_label(
+    std::string_view name);
 
 /**
  * @brief Whether a blueprint's volatility type is normal (an absolute rate
