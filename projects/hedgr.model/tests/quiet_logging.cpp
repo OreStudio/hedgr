@@ -21,8 +21,13 @@
 #include "ores.logging/logging_options.hpp"
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <optional>
+#include <string>
 
 namespace {
 
@@ -40,11 +45,7 @@ public:
     using Catch::EventListenerBase::EventListenerBase;
 
     void testRunStarting(const Catch::TestRunInfo&) override {
-        std::optional<ores::logging::logging_options> options;
-        if (const auto* severity = std::getenv("HEDGR_TEST_LOG"))
-            options = ores::logging::logging_options{
-                .severity = severity, .output_to_console = true};
-        manager_.emplace(options);
+        manager_.emplace(options_from(std::getenv("HEDGR_TEST_LOG")));
     }
 
     void testRunEnded(const Catch::TestRunStats&) override {
@@ -52,6 +53,34 @@ public:
     }
 
 private:
+    /*
+     * The variable is a convenience typed by hand, so a value the logger does
+     * not know - empty, upper case, "warning" - leaves logging off and says
+     * so, rather than throwing from the listener and failing every case of
+     * the run before it starts.
+     */
+    [[nodiscard]] static std::optional<ores::logging::logging_options>
+    options_from(const char* value) {
+        if (value == nullptr || *value == '\0')
+            return std::nullopt;
+        std::string severity{value};
+        std::ranges::transform(severity, severity.begin(), [](char c) {
+            return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        });
+        if (severity == "warning")
+            severity = "warn";
+        constexpr std::array known{"trace", "debug", "info", "warn", "error"};
+        if (std::ranges::find(known, severity) == known.end()) {
+            std::fprintf(stderr,
+                "HEDGR_TEST_LOG='%s' is not one of trace, debug, info, warn, "
+                "error; logging stays off\n",
+                value);
+            return std::nullopt;
+        }
+        return ores::logging::logging_options{
+            .severity = std::move(severity), .output_to_console = true};
+    }
+
     std::optional<ores::logging::lifecycle_manager> manager_;
 };
 
