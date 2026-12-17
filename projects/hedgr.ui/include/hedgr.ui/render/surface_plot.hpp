@@ -68,8 +68,21 @@ struct surface_plot final {
     /** @brief The vertices' expiry coordinate, one per grid point. */
     std::vector<double> ys;
 
-    /** @brief The volatility at each grid point, row-major. */
+    /**
+     * @brief The volatility at each grid point, row-major, always finite.
+     *
+     * The mesh cannot have a hole, and the plot library reads its colour
+     * scale out of bounds at a NaN, so a cell the deployment published no
+     * quote for is drawn at a value interpolated from its quoted neighbours
+     * and marked in @c gap.
+     */
     std::vector<double> zs;
+
+    /** @brief Whether each grid point is a gap drawn interpolated; row-major. */
+    std::vector<std::uint8_t> gap;
+
+    /** @brief How many grid points are gaps. */
+    std::size_t gaps = 0;
 
     /** @brief What the axes across and deep are: strikes or terms, expiries. */
     const char* x_title = "Strike";
@@ -114,6 +127,18 @@ HEDGR_UI_EXPORT bool update_surface_plot(surface_plot& plot,
     const surface_plot_key& key,
     const hedgr::model::state::surface_row& row,
     const hedgr::model::state::surface_table& surfaces);
+
+/**
+ * @brief One volatility as a desk reads it, into @p buffer.
+ *
+ * A normal (nvol) IR volatility is an absolute rate move, read in basis
+ * points; an FX or lognormal volatility is relative, read in percent. A cell
+ * the deployment published no quote for says "none" rather than a number.
+ *
+ * @return what @c snprintf returns.
+ */
+HEDGR_UI_EXPORT int format_volatility(double value, char* buffer, int size,
+    bool normal);
 
 }
 

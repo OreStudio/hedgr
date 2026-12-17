@@ -21,11 +21,76 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 
 namespace hedgr::ui::render {
 
 namespace state = hedgr::model::state;
+
+namespace {
+
+/**
+ * @brief The value a gap at @p at is drawn at, from the quoted points of one
+ * line through it: linear between the nearest quoted neighbours either side,
+ * or the nearest one when the gap is at an end.
+ *
+ * @p value_of reads the line's @p count points; NaN when none is quoted.
+ */
+template <typename Read>
+double interpolate_line(std::size_t at, std::size_t count, Read value_of) {
+    std::size_t before = at;
+    while (before > 0 && !std::isfinite(value_of(before - 1)))
+        --before;
+    std::size_t after = at + 1;
+    while (after < count && !std::isfinite(value_of(after)))
+        ++after;
+    const bool has_before = before > 0;
+    const bool has_after = after < count;
+    if (has_before && has_after) {
+        const auto left = before - 1;
+        const auto share = static_cast<double>(at - left)
+            / static_cast<double>(after - left);
+        return value_of(left) + share * (value_of(after) - value_of(left));
+    }
+    if (has_before)
+        return value_of(before - 1);
+    if (has_after)
+        return value_of(after);
+    return std::numeric_limits<double>::quiet_NaN();
+}
+
+/**
+ * @brief Gives every gap of the sheet a finite value, and marks it.
+ *
+ * Along its row first, because a smile is the line a volatility is quoted
+ * on; down its column when the whole row is unquoted; the low end of the
+ * scale when the sheet has nothing to borrow from.
+ */
+void fill_gaps(surface_plot& plot, std::size_t columns, std::size_t rows) {
+    const auto& quoted = plot.zs;
+    std::vector<double> drawn = quoted;
+    plot.gap.assign(quoted.size(), 0);
+    plot.gaps = 0;
+    for (std::size_t at = 0; at < rows; ++at) {
+        for (std::size_t column = 0; column < columns; ++column) {
+            const auto vertex = at * columns + column;
+            if (std::isfinite(quoted[vertex]))
+                continue;
+            ++plot.gaps;
+            plot.gap[vertex] = 1;
+            auto value = interpolate_line(column, columns,
+                [&](std::size_t c) { return quoted[at * columns + c]; });
+            if (!std::isfinite(value))
+                value = interpolate_line(at, rows,
+                    [&](std::size_t r) { return quoted[r * columns + column]; });
+            drawn[vertex] = std::isfinite(value) ? value : plot.low;
+        }
+    }
+    plot.zs = std::move(drawn);
+}
+
+}
 
 bool update_surface_plot(surface_plot& plot, const surface_plot_key& key,
     const state::surface_row& row, const state::surface_table& surfaces) {
@@ -37,6 +102,8 @@ bool update_surface_plot(surface_plot& plot, const surface_plot_key& key,
     plot.y_count = 0;
     plot.low = 0.0;
     plot.high = 0.0;
+    plot.gap.clear();
+    plot.gaps = 0;
     if (!row.complete())
         return true;
 
@@ -84,6 +151,7 @@ bool update_surface_plot(surface_plot& plot, const surface_plot_key& key,
     }
     plot.low = low;
     plot.high = high;
+    fill_gaps(plot, columns, rows);
 
     /*
      * The axis ticks are the grid's own labels: a strike is a name, not a
@@ -116,6 +184,14 @@ bool update_surface_plot(surface_plot& plot, const surface_plot_key& key,
     for (std::size_t at = 0; at < rows; ++at)
         plot.y_labels[at] = plot.y_text[at].c_str();
     return true;
+}
+
+int format_volatility(double value, char* buffer, int size, bool normal) {
+    const auto room = static_cast<std::size_t>(size);
+    if (!std::isfinite(value))
+        return std::snprintf(buffer, room, "none");
+    return normal ? std::snprintf(buffer, room, "%.1f bp", value * 1e4)
+                  : std::snprintf(buffer, room, "%.2f%%", value * 100.0);
 }
 
 }

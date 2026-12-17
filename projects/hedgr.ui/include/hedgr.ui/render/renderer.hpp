@@ -414,6 +414,13 @@ struct window_ui_state final {
      */
     std::string surface_strike_level;
 
+    /** @brief Which reading of a surface is drawn: 0 surface, 1 grid, 2 smile. */
+    int surface_view_mode = 0;
+
+    /** @brief The expiry, and for a swaption cube the term, the smile reads. */
+    std::string surface_smile_expiry;
+    std::string surface_smile_term;
+
     /**
      * @brief The span, in nanoseconds, the chart last asked history for.
      *

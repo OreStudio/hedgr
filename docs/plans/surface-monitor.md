@@ -103,4 +103,6 @@ Each step lands on its own with the suites green.
    the row already held.
 5. **Seen running.** Open a published surface in the app against
    `brave_hopper`, check each view, and record what was seen in
-   `docs/verification/volatility-surfaces.md`.
+   `docs/verification/volatility-surfaces.md`. Done with live grids painted
+   through the real window (`[.live-surface-capture]`), which found the NaN
+   crash; a run of the app itself waits on the operator's store.

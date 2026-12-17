@@ -22,6 +22,7 @@
 #include "hedgr.ui/render/surface_plot.hpp"
 #include <catch2/catch_all.hpp>
 #include <cstdint>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <string>
@@ -190,7 +191,44 @@ TEST_CASE("an IR surface with one term is drawn strikes across, gaps kept",
         *row, surfaces);
     CHECK(std::string{plot.x_title} == "Strike");
     REQUIRE(plot.x_count == 2);
-    CHECK(std::isnan(plot.zs[1]));
+    /*
+     * The plot library reads its colour scale out of bounds at a NaN, so the
+     * gap is drawn at its quoted neighbour and marked, and no NaN reaches it.
+     */
+    CHECK(std::ranges::all_of(plot.zs, [](double v) { return std::isfinite(v); }));
+    CHECK(plot.gaps == 1);
+    CHECK(plot.gap == std::vector<std::uint8_t>{0, 1, 0, 0});
+    CHECK(plot.zs[1] == 0.010);
     CHECK(plot.low == 0.010);
     CHECK(plot.high == 0.013);
+}
+
+TEST_CASE("a gap is drawn between its quoted neighbours, or down its column",
+    "[surface][plot]") {
+    const auto gap = std::numeric_limits<double>::quiet_NaN();
+    /* Row one has a gap mid-smile; row two is wholly unquoted. */
+    const published grid({"1M", "2M", "3M"}, {"10D", "25D", "ATM"},
+        {0.10, gap, 0.20, gap, gap, gap, 0.30, 0.40, 0.50});
+    REQUIRE(grid.row != nullptr);
+    render::surface_plot plot;
+    render::update_surface_plot(plot, {.version = grid.surfaces.version(grid.handle)},
+        *grid.row, grid.surfaces);
+    CHECK(plot.gaps == 4);
+    CHECK(plot.zs[1] == Catch::Approx(0.15));
+    CHECK(plot.zs[3] == Catch::Approx(0.20));
+    /* Its column holds a quote only below it, so it takes that one. */
+    CHECK(plot.zs[4] == Catch::Approx(0.40));
+    CHECK(plot.zs[5] == Catch::Approx(0.35));
+}
+
+TEST_CASE("a volatility reads in basis points when normal, percent otherwise",
+    "[surface][format]") {
+    char text[32];
+    render::format_volatility(0.0081, text, sizeof(text), true);
+    CHECK(std::string{text} == "81.0 bp");
+    render::format_volatility(0.0428, text, sizeof(text), false);
+    CHECK(std::string{text} == "4.28%");
+    render::format_volatility(std::numeric_limits<double>::quiet_NaN(), text,
+        sizeof(text), true);
+    CHECK(std::string{text} == "none");
 }

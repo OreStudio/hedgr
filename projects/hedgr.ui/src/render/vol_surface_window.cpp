@@ -28,13 +28,17 @@
 #include "hedgr.ui/render/time_text.hpp"
 #include "hedgr.ui/theme/theme.hpp"
 #include "hedgr.ui/widget/cells.hpp"
+#include "hedgr.ui/widget/segmented.hpp"
 #include "hedgr.ui/widget/status_foot.hpp"
 #include "hedgr.ui/widget/view_state.hpp"
 #include "imgui.h"
+#include "implot.h"
 #include "implot3d.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <limits>
 #include <string_view>
 #include <vector>
 
@@ -46,6 +50,12 @@ namespace {
 
 namespace theme = hedgr::ui::theme;
 namespace model = hedgr::model;
+
+/** @brief The plot's axis formatter over @c format_volatility. */
+int volatility_tick(double value, char* buffer, int size, void* normal) {
+    return format_volatility(value, buffer, size,
+        *static_cast<const bool*>(normal));
+}
 
 /**
  * @brief Draws the surface on three axes.
@@ -62,7 +72,7 @@ namespace model = hedgr::model;
  */
 void draw_surface(surface_plot& plot, const surface_plot_key& key,
     const model::state::surface_row& row,
-    const model::state::surface_table& surfaces, ImVec2 size) {
+    const model::state::surface_table& surfaces, ImVec2 size, bool normal) {
     update_surface_plot(plot, key, row, surfaces);
     if (plot.x_count == 0 || plot.y_count == 0 || plot.zs.empty()) {
         ImGui::TextDisabled("The surface has no grid to draw.");
@@ -74,6 +84,7 @@ void draw_surface(surface_plot& plot, const surface_plot_key& key,
         ImPlot3D::SetupAxis(ImAxis3D_X, plot.x_title);
         ImPlot3D::SetupAxis(ImAxis3D_Y, plot.y_title);
         ImPlot3D::SetupAxis(ImAxis3D_Z, "Volatility");
+        ImPlot3D::SetupAxisFormat(ImAxis3D_Z, volatility_tick, &normal);
         ImPlot3D::SetupAxisTicks(ImAxis3D_X, plot.x_at.data(),
             static_cast<int>(plot.x_at.size()),
             plot.x_labels.data());
@@ -122,6 +133,144 @@ void draw_surface(surface_plot& plot, const surface_plot_key& key,
     const auto found = std::ranges::find_if(catalogue->surfaces,
         [&](const auto& blueprint) { return blueprint.id == blueprint_id; });
     return found != catalogue->surfaces.end() ? &*found : nullptr;
+}
+
+
+/**
+ * @brief The numbers behind the picture: the sheet the surface view draws.
+ *
+ * One row per expiry and one column per strike - or, for a swaption cube, per
+ * term at the strike level the header chose - headed by the axis names the
+ * blueprint stated.
+ */
+void draw_surface_grid(const surface_plot& plot, bool normal) {
+    const auto columns = plot.x_count;
+    if (columns == 0 || plot.y_count == 0)
+        return;
+    constexpr ImGuiTableFlags flags = ImGuiTableFlags_Borders
+        | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX
+        | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
+    if (!ImGui::BeginTable("##surface-grid", static_cast<int>(columns) + 1,
+            flags))
+        return;
+    ImGui::TableSetupScrollFreeze(1, 1);
+    ImGui::TableSetupColumn(plot.y_title);
+    for (std::size_t column = 0; column < columns; ++column)
+        ImGui::TableSetupColumn(plot.x_labels[column]);
+    ImGui::TableHeadersRow();
+    char text[32];
+    for (std::size_t at = 0; at < plot.y_count; ++at) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(plot.y_labels[at]);
+        for (std::size_t column = 0; column < columns; ++column) {
+            ImGui::TableNextColumn();
+            const auto vertex = at * columns + column;
+            if (plot.gap[vertex] != 0) {
+                ImGui::TextDisabled("none");
+                ImGui::SetItemTooltip("The deployment published no quote "
+                                      "here; the surface view draws it "
+                                      "interpolated.");
+                continue;
+            }
+            format_volatility(plot.zs[vertex], text, sizeof(text), normal);
+            ImGui::TextUnformatted(text);
+        }
+    }
+    ImGui::EndTable();
+}
+
+/** @brief A chooser over one axis' names; returns the index chosen. */
+std::size_t choose_on_axis(const char* id, const char* caption,
+    const char* help, const model::state::curve_axis& axis,
+    std::string& chosen) {
+    auto index = std::size_t{0};
+    if (const auto found = std::ranges::find(axis.pillars, chosen);
+        found != axis.pillars.end())
+        index = static_cast<std::size_t>(found - axis.pillars.begin());
+    if (axis.pillars.empty())
+        return 0;
+    widget::caption(caption, help);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(80.0f);
+    if (ImGui::BeginCombo(id, axis.labels[index])) {
+        for (std::size_t at = 0; at < axis.pillars.size(); ++at) {
+            if (ImGui::Selectable(axis.labels[at], at == index)) {
+                chosen = axis.pillars[at];
+                index = at;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    return index;
+}
+
+/**
+ * @brief One expiry's smile across the strikes.
+ *
+ * The smile is a row of the grid, so it is drawn from the values held, put
+ * wing to call wing in the blueprint's order. A swaption cube's smile is one
+ * expiry and one term across the strike levels.
+ */
+void draw_surface_smile(const model::state::surface_row& row,
+    const model::state::surface_table& surfaces, window_ui_state& state,
+    bool normal) {
+    const auto& expiries = surfaces.axis(row.expiry_axis);
+    const auto& strikes = surfaces.axis(row.strike_axis);
+    ImGui::AlignTextToFramePadding();
+    const auto expiry = choose_on_axis("##smile-expiry", "Expiry",
+        "The expiry whose smile is drawn.", expiries,
+        state.surface_smile_expiry);
+    auto term = std::size_t{0};
+    if (row.layers() > 1) {
+        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 2.0f);
+        term = choose_on_axis("##smile-term", "Term",
+            "The swap term whose smile is drawn.", surfaces.axis(row.term_axis),
+            state.surface_smile_term);
+    }
+    if (expiry >= row.rows || term >= row.layers() || strikes.pillars.empty())
+        return;
+
+    const auto* values
+        = row.values.data() + (expiry * row.layers() + term) * row.columns;
+    const auto count = static_cast<int>(row.columns);
+
+    /*
+     * The limits are the quoted values' own, padded, and set every frame: the
+     * plot's own fit runs once, and a gap - which the line leaves out - must
+     * not pull the axis towards a value nobody stated.
+     */
+    auto low = std::numeric_limits<double>::max();
+    auto high = std::numeric_limits<double>::lowest();
+    for (int at = 0; at < count; ++at) {
+        if (std::isfinite(values[at])) {
+            low = std::min(low, values[at]);
+            high = std::max(high, values[at]);
+        }
+    }
+    if (low > high) {
+        ImGui::TextDisabled("Nothing is quoted at this expiry.");
+        return;
+    }
+    const auto pad = std::max((high - low) * 0.08, std::abs(high) * 0.01);
+    if (ImPlot::BeginPlot("##smile", ImVec2(-1.0f, -1.0f),
+            ImPlotFlags_NoLegend | ImPlotFlags_NoTitle)) {
+        ImPlot::SetupAxes("Strike", "Volatility");
+        ImPlot::SetupAxisTicks(ImAxis_X1, strikes.positions.data(), count,
+            strikes.labels.data());
+        ImPlot::SetupAxisLimits(ImAxis_X1, -0.5,
+            static_cast<double>(count) - 0.5, ImGuiCond_Always);
+        ImPlot::SetupAxisLimits(ImAxis_Y1, low - pad, high + pad,
+            ImGuiCond_Always);
+        ImPlot::SetupAxisFormat(ImAxis_Y1, volatility_tick, &normal);
+        ImPlotSpec spec;
+        spec.Marker = ImPlotMarker_Circle;
+        spec.MarkerSize = 4.0f;
+        spec.LineWeight = 2.0f;
+        ImPlot::PlotLine("##smile", strikes.positions.data(), values, count,
+            spec);
+        ImPlot::EndPlot();
+    }
 }
 
 /**
@@ -263,7 +412,7 @@ void render_vol_surface(window_handle handle, const render_input& input,
     }
     if (has_grid) {
         ImGui::SameLine(0.0f, gap);
-        if (row->terms > 0) {
+        if (row->layers() > 1) {
             widget::caption("Grid", "Expiries by swap terms by strikes.");
             ImGui::SameLine();
             ImGui::Text("%zu by %zu by %zu", row->rows, row->terms,
@@ -272,6 +421,21 @@ void render_vol_surface(window_handle handle, const render_input& input,
             widget::caption("Grid", "Expiries by strikes.");
             ImGui::SameLine();
             ImGui::Text("%zu by %zu", row->rows, row->columns);
+        }
+        /*
+         * A cell the deployment quoted nothing for is a fact about the
+         * publish, and counting them over the whole grid, not the sheet on
+         * screen, says it once whichever strike level is chosen.
+         */
+        const auto gaps = static_cast<std::size_t>(std::ranges::count_if(
+            row->values, [](double value) { return !std::isfinite(value); }));
+        if (gaps > 0) {
+            ImGui::SameLine(0.0f, gap);
+            ImGui::TextDisabled("%zu unquoted", gaps);
+            ImGui::SetItemTooltip("Cells the deployment published no quote "
+                                  "for. The grid shows them as none; the "
+                                  "surface draws them interpolated from their "
+                                  "neighbours.");
         }
     }
 
@@ -320,11 +484,47 @@ void render_vol_surface(window_handle handle, const render_input& input,
                 ImVec2(at.x + room.x, at.y + room.y),
                 theme::view_state_glyph_size);
         } else {
-            draw_surface(state.surface_view,
-                surface_plot_key{.version = found ? input.surfaces.version(*found) : 0,
-                    .as_of_ns = row->as_of_ns,
-                    .strike_index = strike_index},
-                *row, input.surfaces, ImGui::GetContentRegionAvail());
+            const surface_plot_key key{
+                .version = found ? input.surfaces.version(*found) : 0,
+                .as_of_ns = row->as_of_ns,
+                .strike_index = strike_index};
+            const auto* blueprint
+                = blueprint_of(input, *session, window->blueprint_id);
+            const bool normal = is_ir && blueprint != nullptr
+                && (blueprint->volatility_type == "nvol"
+                    || blueprint->volatility_type == "normal");
+            /*
+             * Three readings of the one row already held: the picture, the
+             * numbers behind it, and one expiry's smile. None asks the
+             * deployment again.
+             */
+            static constexpr std::array<const char*, 3> views{"Surface",
+                "Grid", "Smile"};
+            const widget::segmented_control chooser{.id = "##surface-view",
+                .tooltip = "How the surface is read: as a picture, as numbers, "
+                           "or one expiry's smile.",
+                .options = views.data(),
+                .option_count = static_cast<int>(views.size()),
+                .selected = &state.surface_view_mode};
+            const ImVec2 origin = ImGui::GetCursorScreenPos();
+            static_cast<void>(widget::draw_segmented(chooser, origin));
+            ImGui::SetCursorScreenPos(ImVec2(origin.x,
+                origin.y + widget::segmented_height()
+                    + ImGui::GetStyle().ItemSpacing.y));
+            switch (state.surface_view_mode) {
+            case 1:
+                update_surface_plot(state.surface_view, key, *row,
+                    input.surfaces);
+                draw_surface_grid(state.surface_view, normal);
+                break;
+            case 2:
+                draw_surface_smile(*row, input.surfaces, state, normal);
+                break;
+            default:
+                draw_surface(state.surface_view, key, *row, input.surfaces,
+                    ImGui::GetContentRegionAvail(), normal);
+                break;
+            }
         }
     }
     ImGui::EndChild();

@@ -1922,6 +1922,42 @@ TEST_CASE("live parties: which party a deployment publishes a surface for",
     session.disconnect();
 }
 
+namespace {
+
+/**
+ * @brief Writes one read grid where HEDGR_SURFACE_DUMP names, for the UI's
+ * hidden capture to paint with the real window.
+ *
+ * One file per blueprint, one tab-separated line each: the name, the kind,
+ * the currency or pair, the volatility type and shift; then the expiries, the
+ * terms, the strikes and the values, a gap written as "nan".
+ */
+void dump_surface(const hedgr::session::transport::surface_blueprint& blueprint,
+    const hedgr::session::transport::surface_grid& grid) {
+    const char* dir = std::getenv("HEDGR_SURFACE_DUMP");
+    if (dir == nullptr || *dir == '\0')
+        return;
+    std::ofstream out(std::filesystem::path(dir) / (blueprint.name + ".tsv"));
+    const auto line = [&](const auto& items) {
+        for (std::size_t at = 0; at < items.size(); ++at)
+            out << (at == 0 ? "" : "\t") << items[at];
+        out << '\n';
+    };
+    const bool is_ir = blueprint.kind == hedgr::model::domain::surface_kind::ir;
+    out << blueprint.name << '\t' << (is_ir ? "ir" : "fx") << '\t'
+        << blueprint.base_currency << '\t' << blueprint.quote_currency << '\t'
+        << blueprint.volatility_type << '\t' << blueprint.shift << '\n';
+    line(grid.expiries);
+    line(grid.terms);
+    line(grid.strikes);
+    std::vector<std::string> values;
+    for (const auto value : grid.values)
+        values.push_back(std::isnan(value) ? "nan" : std::format("{:.8g}", value));
+    line(values);
+}
+
+}
+
 /**
  * @brief Every blueprint offered to a party is one that party may read.
  *
@@ -2016,6 +2052,8 @@ TEST_CASE("live parties: every surface offered to a party is its own",
             const auto surface = is_ir
                 ? session.published_ir_vol_surface(blueprint.id, now_ns)
                 : session.published_fx_vol_surface(blueprint.id, now_ns);
+            if (surface)
+                dump_surface(blueprint, *surface);
             if (surface && is_ir) {
                 ++grids;
                 const auto nan = std::ranges::count_if(surface->values,
