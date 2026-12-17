@@ -1275,6 +1275,78 @@ TEST_CASE("live FX ticks: the values behind one pair's chart",
 }
 
 /**
+ * @brief A route change announced for the tenant makes the stream ask again.
+ *
+ * The stream subscribes, then waits up to HEDGR_LIVE_REWATCH_SECONDS (60) for
+ * a change to the tenant's routes or provider subscriptions. Announce one
+ * from a shell while it waits, which changes no data:
+ *
+ *     nats pub --tlsca ... --tlscert ... --tlskey ... \
+ *         -H X-Tenant-Id:<tenant> <prefix>.marketdata.v1.events.routes.updated '{}'
+ *
+ * A second announcement for another tenant, sent first, must not count.
+ *
+ *     HEDGR_LIVE_* hedgr.session.tests "[.live-rewatch]"
+ */
+TEST_CASE("live rewatch: an announced route change asks for the feeds again",
+    "[.live-rewatch]") {
+    const auto* url = std::getenv("HEDGR_LIVE_URL");
+    const auto* principal = std::getenv("HEDGR_LIVE_PRINCIPAL");
+    const auto* password = std::getenv("HEDGR_LIVE_PASSWORD");
+    REQUIRE(url != nullptr);
+    REQUIRE(principal != nullptr);
+    REQUIRE(password != nullptr);
+    const auto* seconds_text = std::getenv("HEDGR_LIVE_REWATCH_SECONDS");
+    const auto wait = std::chrono::seconds{
+        seconds_text != nullptr ? std::atoi(seconds_text) : 60};
+
+    session_options options;
+    options.nats_url = url;
+    if (const auto* prefix = std::getenv("HEDGR_LIVE_PREFIX"))
+        options.subject_prefix = prefix;
+    options.wire_format = "msgpack";
+    if (const auto* ca = std::getenv("HEDGR_LIVE_CA"))
+        options.tls_ca = ca;
+    if (const auto* cert = std::getenv("HEDGR_LIVE_CERT"))
+        options.tls_cert = cert;
+    if (const auto* key = std::getenv("HEDGR_LIVE_KEY"))
+        options.tls_key = key;
+
+    session_client client(options);
+    REQUIRE(client.connect());
+    REQUIRE(client.authenticate(principal, password).has_value());
+    const auto account = client.account();
+
+    hedgr::session::transport::session_client_link link(client);
+    hedgr::session::market::market_tick_stream stream(link, account.token,
+        account.principal, account.tenant_id, account.party_id,
+        ores::nats::default_wire_codec());
+    std::atomic<int> wakes{0};
+    stream.on_feeds_changed([&wakes]() { wakes.fetch_add(1); });
+    REQUIRE(stream.connect());
+    REQUIRE(stream.subscribe([](const auto&) {}));
+    CHECK_FALSE(stream.feeds_due(std::chrono::steady_clock::now()));
+    std::printf("watching; announce a route change for tenant %s within %lld s\n",
+        account.tenant_id.c_str(), static_cast<long long>(wait.count()));
+    std::fflush(stdout);
+
+    const auto until = std::chrono::steady_clock::now() + wait;
+    while (!stream.feeds_due(std::chrono::steady_clock::now())
+        && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds{100});
+    std::printf("wakes %d, due %d\n", wakes.load(),
+        stream.feeds_due(std::chrono::steady_clock::now()) ? 1 : 0);
+    REQUIRE(stream.feeds_due(std::chrono::steady_clock::now()));
+    CHECK(wakes.load() == 1);
+
+    /* The feeds are unchanged, so the answer keeps the subscriptions. */
+    CHECK(stream.subscribe([](const auto&) {}));
+    CHECK(stream.subscribed());
+    CHECK_FALSE(stream.feeds_due(std::chrono::steady_clock::now()));
+    stream.disconnect();
+}
+
+/**
  * @brief Whether a deployment is provisioned enough for the live suites to mean
  * anything.
  *

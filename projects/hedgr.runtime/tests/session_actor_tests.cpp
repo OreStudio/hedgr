@@ -840,6 +840,78 @@ TEST_CASE("the actor refreshes the token at four fifths of its life",
     stop(actor);
 }
 
+TEST_CASE("a route change announced for the tenant wakes the actor to ask again",
+    "[market_stream][feeds]") {
+    auto link = std::make_shared<hedgr::testing::fake_session_link>();
+    link->account_value = account_value();
+    link->watchable_feeds = {{.provider_code = "bloomberg", .feed_id = "bbg"}};
+
+    event_queue events;
+    auto options = signing_in_options(link, events);
+    options.ping_interval = std::chrono::seconds{60};
+    session_actor actor(std::move(options));
+    actor.start();
+
+    /* Subscribed: the feeds read once and the announcements listened for. */
+    REQUIRE(wait_until([&link] {
+        return link->feed_reads == 1 && link->subscribed.size() >= 7;
+    }));
+    const int reads_before = link->list_feeds_calls.load();
+
+    ores::nats::message msg;
+    msg.headers["X-Tenant-Id"] = link->account_value.tenant_id;
+    link->deliver("marketdata.v1.events.routes.updated", msg);
+
+    /* The actor sleeps until its next ping; the announcement is what wakes it. */
+    CHECK(wait_until([&link] { return link->feed_reads == 2; }));
+    CHECK(wait_until([&link, reads_before] {
+        return link->list_feeds_calls > reads_before;
+    }));
+
+    stop(actor);
+}
+
+TEST_CASE("producers refused after a route change are asked for until they land",
+    "[market_stream][feeds]") {
+    auto link = std::make_shared<hedgr::testing::fake_session_link>();
+    link->account_value = account_value();
+    link->watchable_feeds = {{.provider_code = "bloomberg", .feed_id = "bbg"}};
+
+    event_queue events;
+    auto options = signing_in_options(link, events);
+    options.ping_interval = std::chrono::milliseconds{20};
+    session_actor actor(std::move(options));
+    actor.start();
+    REQUIRE(wait_until([&link] {
+        return link->feed_reads == 1 && link->subscribed.size() >= 7;
+    }));
+
+    link->feeds_error = hedgr::session::transport::session_error{
+        .code = hedgr::session::transport::session_errc::timeout,
+        .message = "the instance did not answer"};
+    const int before = link->list_feeds_calls.load();
+    ores::nats::message msg;
+    msg.headers["X-Tenant-Id"] = link->account_value.tenant_id;
+    link->deliver("marketdata.v1.events.routes.updated", msg);
+
+    /* Refused, then asked again on later passes rather than given up. */
+    CHECK(wait_until([&link, before] {
+        return link->list_feeds_calls.load() >= before + 3;
+    }));
+    link->feeds_error.reset();
+    const int recovered = link->list_feeds_calls.load();
+    CHECK(wait_until([&link, recovered] {
+        return link->list_feeds_calls.load() > recovered;
+    }));
+    /* Landed: no more asking. */
+    std::this_thread::sleep_for(std::chrono::milliseconds{200});
+    const int settled = link->list_feeds_calls.load();
+    std::this_thread::sleep_for(std::chrono::milliseconds{200});
+    CHECK(link->list_feeds_calls.load() == settled);
+
+    stop(actor);
+}
+
 TEST_CASE("a refresh that fails once is retried and the session lives",
     "[market_stream][sign_in][refresh]") {
     auto link = std::make_shared<hedgr::testing::fake_session_link>();

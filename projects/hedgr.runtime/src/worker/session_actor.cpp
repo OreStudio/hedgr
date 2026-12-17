@@ -531,9 +531,19 @@ void session_actor::run() {
 
     std::unique_ptr<session::market::market_tick_stream> stream;
     const auto make_stream = [&]() {
-        return std::make_unique<session::market::market_tick_stream>(link,
+        auto made = std::make_unique<session::market::market_tick_stream>(link,
             facts_.token, facts_.principal, facts_.tenant_id, facts_.party_id,
             codec);
+        /*
+         * A change to the tenant's routes is announced on the dispatch thread;
+         * taking the lock before notifying is what keeps the wake from landing
+         * between the loop's check and its wait.
+         */
+        made->on_feeds_changed([this]() {
+            { std::lock_guard lock(mu_); }
+            cv_.notify_all();
+        });
+        return made;
     };
 
     if (signs_in) {
@@ -597,6 +607,9 @@ void session_actor::run() {
             ? options_.ping_interval
             : std::chrono::milliseconds{10'000};
         auto next_ping = std::chrono::steady_clock::now();
+
+        /* Whether the producer map is owed a read after a route change. */
+        bool producers_owed = false;
         bool lost = false;
         std::size_t failures = 0;
 
@@ -654,15 +667,22 @@ void session_actor::run() {
              * reads its windows ask for.
              */
             const bool live = stream->connected() && stream->subscribed();
-            const bool due = live && std::chrono::steady_clock::now()
-                    >= std::min(next_ping, next_refresh);
-            const auto ready = [this]() {
+            /*
+             * Feeds announced as changed fall due as soon as no backoff holds
+             * them off, so their deadline joins the ping's and the refresh's.
+             */
+            auto wake_at = std::min(next_ping, next_refresh);
+            if (const auto feeds_at = stream->feeds_due_at())
+                wake_at = std::min(wake_at, *feeds_at);
+            const bool due = live && std::chrono::steady_clock::now() >= wake_at;
+            const auto ready = [this, &stream]() {
                 return stopping_ || !commands_.empty()
                     || new_watch_.has_value() || new_token_.has_value()
-                    || new_party_.has_value() || !reads_.empty();
+                    || new_party_.has_value() || !reads_.empty()
+                    || stream->feeds_due(std::chrono::steady_clock::now());
             };
             if (live && !due)
-                cv_.wait_until(lock, std::min(next_ping, next_refresh), ready);
+                cv_.wait_until(lock, wake_at, ready);
             else if (!live)
                 cv_.wait_for(lock, std::chrono::milliseconds{100}, ready);
             if (stopping_)
@@ -821,6 +841,38 @@ void session_actor::run() {
 
         if (!stream->subscribed() && !stream->subscribe(on_tick))
             wait_for_retry();
+
+        /*
+         * The tenant's routes or provider subscriptions changed: the feeds are
+         * asked for again, and the producers behind them, because both follow
+         * from the routes. A failed read keeps what is watched and falls due
+         * again after its backoff, so it is not retried here.
+         */
+        if (stream->feeds_due(std::chrono::steady_clock::now())) {
+            ORES_LOG_SEV(lg(), ores::logging::info)
+                << "The routes of party '" << facts_.party_id
+                << "' changed; asking again which feeds it may watch";
+            static_cast<void>(stream->subscribe(on_tick));
+            producers_owed = true;
+        }
+
+        /*
+         * A tick is kept only when a feed names its producer, so a provider
+         * granted with the new routes is dropped until this read lands. It is
+         * owed until it does, tried again on each later pass.
+         */
+        if (producers_owed) {
+            if (const auto feeds = link.list_feeds(); feeds) {
+                sink_->set_feeds(*feeds);
+                producers_owed = false;
+            } else {
+                ORES_LOG_SEV(lg(), ores::logging::warn)
+                    << "The market feeds could not be read again after a "
+                       "route change, so ticks from a newly routed producer "
+                       "are dropped until they are: "
+                    << transport::describe(feeds.error());
+            }
+        }
     }
     }
 
