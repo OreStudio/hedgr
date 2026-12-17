@@ -106,3 +106,29 @@ TEST_CASE("a lagging rate delays a batch and a stopped feed makes it stale",
     CHECK(assess_verdicts({.unavailable = 4}) == data_health::unavailable);
     CHECK(assess_verdicts({}) == data_health::unavailable);
 }
+
+TEST_CASE("a surface is judged on its publish cadence, not a tick's",
+    "[health][surface]") {
+    /*
+     * A surface published every fifteen minutes is live between publishes;
+     * the tick thresholds called it stale five minutes after each one.
+     */
+    using hedgr::model::domain::surface_health_thresholds;
+    constexpr std::int64_t minute = 60'000'000'000;
+    constexpr std::int64_t published = 1'000'000'000'000'000'000;
+    const auto at = [&](std::int64_t minutes) {
+        return assess_data_health(published, published + minutes * minute,
+            surface_health_thresholds);
+    };
+    CHECK(at(0) == data_health::live);
+    CHECK(at(10) == data_health::live);
+    CHECK(at(16) == data_health::live);
+    CHECK(at(30) == data_health::delayed);
+    CHECK(at(59) == data_health::delayed);
+    CHECK(at(61) == data_health::stale);
+    CHECK(at(19 * 60) == data_health::stale);
+    /* The tick clock would have said stale at ten minutes. */
+    CHECK(assess_data_health(published, published + 10 * minute,
+              fx_health_thresholds)
+        == data_health::stale);
+}

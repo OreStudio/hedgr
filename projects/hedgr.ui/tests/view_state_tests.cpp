@@ -1070,3 +1070,38 @@ TEST_CASE("a surface whose read states no verdict is judged by its age",
     CHECK(frame.says("normal_essvi"));
     CHECK_FALSE(frame.says("LIVE"));
 }
+
+TEST_CASE("a surface published ten minutes ago is live, and says how old",
+    "[view_state][surfaces]") {
+    /*
+     * Surfaces are published every fifteen minutes or so. The tick clock
+     * called one stale at five minutes and wrote its age as ">10m" however
+     * old it was.
+     */
+    hedgr::testing::headless_imgui imgui;
+    theme::apply_theme();
+    hedgr::testing::desk desk;
+    desk.sessions.set_status(desk.session, session_status::authenticated);
+    const auto window = desk.open(window_kind::vol_surface,
+        model::domain::vol_surface_state{.label = "USD-SWAPTION",
+            .blueprint_id = "blueprint-ir", .base_currency = "USD",
+            .kind = model::domain::surface_kind::ir});
+    constexpr std::int64_t now = 1'800'000'000'000'000'000;
+    constexpr std::int64_t minute = 60'000'000'000;
+    const auto handle = desk.surfaces.intern("i", "a", "blueprint-ir");
+    desk.surfaces.apply_cube(handle, "USD-SWAPTION", "USD", "",
+        now - 10 * minute, {"1Y", "2Y"}, {"5Y", "10Y"}, {"ATM"},
+        {0.0081, 0.0079, 0.0083, 0.0080});
+    render::window_ui_state state;
+    const auto fresh = window_frame(desk, window, state);
+    CHECK(fresh.says("LIVE"));
+    CHECK_FALSE(fresh.says("STALE"));
+    CHECK(fresh.says("10m"));
+
+    desk.surfaces.apply_cube(handle, "USD-SWAPTION", "USD", "",
+        now - 19 * 60 * minute, {"1Y", "2Y"}, {"5Y", "10Y"}, {"ATM"},
+        {0.0081, 0.0079, 0.0083, 0.0080});
+    const auto old = window_frame(desk, window, state);
+    CHECK(old.says("STALE"));
+    CHECK(old.says("19h"));
+}

@@ -2100,3 +2100,91 @@ TEST_CASE("live parties: every surface offered to a party is its own",
     CHECK(offered_total > 0);
     session.disconnect();
 }
+
+/**
+ * @brief How often a deployment publishes its surfaces, measured.
+ *
+ * A published-surface read answers the newest publish at or before an
+ * instant, so reading again just before each answer's publish instant walks
+ * the history back. Prints the gaps between the last publishes of the first
+ * FX and IR surface the signed-in party holds.
+ *
+ *     HEDGR_LIVE_... "[.live-surface-cadence]"
+ */
+TEST_CASE("live surfaces: how often a surface is published",
+    "[.live-surface-cadence]") {
+    const auto* url = std::getenv("HEDGR_LIVE_URL");
+    const auto* principal = std::getenv("HEDGR_LIVE_PRINCIPAL");
+    const auto* password = std::getenv("HEDGR_LIVE_PASSWORD");
+    REQUIRE(url != nullptr);
+    REQUIRE(principal != nullptr);
+    REQUIRE(password != nullptr);
+    session_options options;
+    options.nats_url = url;
+    if (const auto* prefix = std::getenv("HEDGR_LIVE_PREFIX"))
+        options.subject_prefix = prefix;
+    options.wire_format = "msgpack";
+    if (const auto* ca = std::getenv("HEDGR_LIVE_CA"))
+        options.tls_ca = ca;
+    if (const auto* cert = std::getenv("HEDGR_LIVE_CERT"))
+        options.tls_cert = cert;
+    if (const auto* key = std::getenv("HEDGR_LIVE_KEY"))
+        options.tls_key = key;
+    options.request_timeout = std::chrono::seconds{120};
+    session_client session(options);
+    REQUIRE(session.connect());
+    const auto signed_in = session.authenticate(principal, password);
+    REQUIRE(signed_in.has_value());
+    const auto party = signed_in->party_id;
+
+    const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+    const auto walk = [&](const auto& blueprint, const auto& read) {
+        std::printf("  %s:", blueprint.name.c_str());
+        std::int64_t at = now_ns;
+        std::int64_t previous = 0;
+        for (int step = 0; step < 8; ++step) {
+            const auto surface = read(blueprint.id, at);
+            if (!surface) {
+                std::printf(" (no earlier publish)");
+                break;
+            }
+            /* The as-of rule reads by the surface's market instant. */
+            const auto stamp = surface->as_of_ns;
+            if (step == 0)
+                std::printf(" newest as of %llds ago, published %llds ago;",
+                    static_cast<long long>((now_ns - stamp) / 1'000'000'000),
+                    static_cast<long long>(
+                        (now_ns - surface->facts.published_at_ns)
+                        / 1'000'000'000));
+            else
+                std::printf(" %llds", static_cast<long long>(
+                                          (previous - stamp) / 1'000'000'000));
+            previous = stamp;
+            at = stamp - 1;
+        }
+        std::printf("\n");
+    };
+    const auto fx = session.fx_vol_surface_blueprints(200);
+    REQUIRE(fx.has_value());
+    const auto ir = session.ir_vol_surface_blueprints(200);
+    REQUIRE(ir.has_value());
+    for (const auto* list : {&*fx, &*ir}) {
+        for (const auto& blueprint : *list) {
+            if (!blueprint.party_id.empty() && blueprint.party_id != party)
+                continue;
+            if (blueprint.kind == hedgr::model::domain::surface_kind::ir)
+                walk(blueprint, [&](const auto& id, std::int64_t at) {
+                    return session.published_ir_vol_surface(id, at);
+                });
+            else
+                walk(blueprint, [&](const auto& id, std::int64_t at) {
+                    return session.published_fx_vol_surface(id, at);
+                });
+            break;
+        }
+    }
+    std::fflush(stdout);
+    session.disconnect();
+}

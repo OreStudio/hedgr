@@ -71,6 +71,20 @@ inline constexpr health_thresholds ir_health_thresholds{
 };
 
 /**
+ * @brief The thresholds for a published volatility surface.
+ *
+ * A surface is calibrated and published on a cadence of about fifteen
+ * minutes, not ticked, so the tick thresholds called a healthy surface
+ * stale five minutes after it was published. It is live for one cadence and
+ * some slack, delayed while a publish or two is missed, and stale after an
+ * hour, which is also the deployment's own default for its verdict.
+ */
+inline constexpr health_thresholds surface_health_thresholds{
+    .live_ns = 1'200'000'000'000,
+    .delayed_ns = 3'600'000'000'000,
+};
+
+/**
  * @brief Judges freshness from the newest observation's own timestamp.
  *
  * Both instants are on the wall clock the market stamps its observations

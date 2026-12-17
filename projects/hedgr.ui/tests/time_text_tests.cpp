@@ -49,3 +49,13 @@ TEST_CASE("a tick's age is short and capped at ten minutes", "[time]") {
     CHECK(tick_age_text(71 * 60 * second) == ">10m");
     CHECK(tick_age_text(-second) == "ahead");
 }
+
+TEST_CASE("a published object's age is never capped", "[time][surface]") {
+    using hedgr::ui::render::published_age_text;
+    constexpr std::int64_t second = 1'000'000'000;
+    CHECK(published_age_text(42 * second) == "42s");
+    CHECK(published_age_text(14 * 60 * second) == "14m");
+    CHECK(published_age_text(19 * 3600 * second + 25 * 60 * second) == "19h");
+    CHECK(published_age_text(3 * 86400 * second) == "3d");
+    CHECK(published_age_text(-second) == "ahead");
+}

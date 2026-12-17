@@ -390,21 +390,27 @@ void render_vol_surface(window_handle handle, const render_input& input,
         verdict);
 
     /*
-     * Staleness is the deployment's verdict against its threshold for the
-     * kind, when the read states one: a published surface is not a tick
-     * stream, so the client's own age thresholds would judge it by the wrong
-     * clock. A read that states no verdict - every IR read - is judged by its
-     * age, which is the only fact left.
+     * A surface is judged on a surface's clock, not a tick's: it is published
+     * every fifteen minutes or so. The deployment's verdict, when the read
+     * states one (an FX read does), decides stale; below that, the surface's
+     * own age tells live from delayed. An IR read states no verdict, so its
+     * age decides all three. The age is written in hours and days, because a
+     * surface a day old is not "more than ten minutes" old.
      */
     using hedgr::model::domain::data_health;
-    const auto health = !has_grid ? data_health::unavailable
-        : !row->facts.stale_stated
+    const auto aged = row != nullptr
         ? hedgr::model::domain::assess_data_health(row->as_of_ns,
-              input.wall_now_ns, hedgr::model::domain::fx_health_thresholds)
-        : row->facts.stale ? data_health::stale
-                           : data_health::live;
+              input.wall_now_ns, hedgr::model::domain::surface_health_thresholds)
+        : data_health::unavailable;
+    const auto health = !has_grid ? data_health::unavailable
+        : !row->facts.stale_stated ? aged
+        : row->facts.stale         ? data_health::stale
+        : aged == data_health::stale ? data_health::delayed
+                                     : aged;
     set_health_foot(foot, health, row != nullptr ? row->as_of_ns : 0,
         input.wall_now_ns, reading);
+    if (row != nullptr && row->as_of_ns > 0 && input.wall_now_ns > 0)
+        foot.age = published_age_text(input.wall_now_ns - row->as_of_ns);
     widget::set_view_foot(foot, verdict);
 
     ImGui::AlignTextToFramePadding();
