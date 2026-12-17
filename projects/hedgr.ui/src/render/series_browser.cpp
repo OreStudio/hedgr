@@ -236,6 +236,8 @@ void request_vol_surface_window(const render_input& input,
     request.series_label = surface.name;
     request.blueprint_id = surface.id;
     request.surface_kind = surface.kind;
+    request.surface_volatility_type = surface.volatility_type;
+    request.surface_shift = surface.shift;
     request.curve_label = surface.name;
     request.base_currency = surface.base_currency;
     request.quote_currency = surface.quote_currency;
@@ -277,30 +279,46 @@ void request_vol_surface_window(const render_input& input,
      * A surface row names the series behind it, and a blueprint names the
      * series every publish of it is written into, so the two meet on that id
      * for FX and IR alike. The names do not meet: a row called "USD swaption
-     * SURFACE-USD" is the blueprint USD-SWAPTION.
+     * SURFACE-USD" is the blueprint USD-SWAPTION. A deployment that names no
+     * output series still opens an FX row by its pair.
      */
     if (instrument.kind == "surface") {
         const auto party = input.sessions.party_id(session);
-        for (const auto& surface : catalogue->surfaces) {
-            if (surface.series_id.empty()
-                || !domain::party_may_open(surface, party))
-                continue;
-            const bool meets = std::ranges::any_of(instrument.sources,
-                [&](const auto& source) {
-                    return source.series_id == surface.series_id;
-                });
-            if (!meets)
-                continue;
-            ORES_LOG_SEV(lg(), ores::logging::info)
-                << "Surface instrument '" << instrument.name
-                << "' opens blueprint '" << surface.name << "'";
-            request_vol_surface_window(input, session, surface);
+        const auto kind = instrument.instrument_type == "fx_vol_surface"
+            ? domain::surface_kind::fx
+            : domain::surface_kind::ir;
+        const auto by_series = [&](const domain::surface_blueprint& surface) {
+            return !surface.series_id.empty()
+                && std::ranges::any_of(instrument.sources,
+                    [&](const auto& source) {
+                        return source.series_id == surface.series_id;
+                    });
+        };
+        const auto pair = currencies_of_instrument(instrument);
+        const auto by_pair = [&](const domain::surface_blueprint& surface) {
+            return kind == domain::surface_kind::fx
+                && surface.kind == domain::surface_kind::fx
+                && surface.base_currency == pair.base
+                && surface.quote_currency == pair.quote;
+        };
+        const auto open_first = [&](const auto& meets) {
+            for (const auto& surface : catalogue->surfaces) {
+                if (!domain::party_may_open(surface, party) || !meets(surface))
+                    continue;
+                ORES_LOG_SEV(lg(), ores::logging::info)
+                    << "Surface instrument '" << instrument.name
+                    << "' opens blueprint '" << surface.name << "'";
+                request_vol_surface_window(input, session, surface);
+                return true;
+            }
+            return false;
+        };
+        if (open_first(by_series) || open_first(by_pair))
             return {};
-        }
-        if (!catalogue->surfaces_error.empty())
-            return refuse(std::format("'{}' cannot be opened: the volatility "
-                                      "surfaces could not be read ({}).",
-                instrument.name, catalogue->surfaces_error));
+        if (const auto& error = catalogue->surfaces_errors[index_of(kind)];
+            !error.empty())
+            return refuse(std::format("'{}' cannot be opened: {}.",
+                instrument.name, error));
         return refuse(std::format("'{}' cannot be opened: no volatility "
                                   "surface blueprint of this party publishes "
                                   "the series behind it.",
@@ -738,9 +756,15 @@ void render_series_browser(hedgr::model::state::window_handle handle,
             }
             ImGui::EndCombo();
         }
-        if (!catalogue->surfaces_error.empty()) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("(%s)", catalogue->surfaces_error.c_str());
+    }
+    /*
+     * A kind whose list failed says so whether or not the other kind left
+     * anything to choose, so the line is outside the chooser's condition.
+     */
+    if (catalogue != nullptr) {
+        for (const auto& error : catalogue->surfaces_errors) {
+            if (!error.empty())
+                ImGui::TextDisabled("(%s)", error.c_str());
         }
     }
 

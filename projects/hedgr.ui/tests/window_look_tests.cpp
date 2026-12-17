@@ -1255,7 +1255,8 @@ TEST_CASE("live surface capture", "[.live-surface-capture]") {
             model::domain::window_kind::vol_surface,
             model::domain::vol_surface_state{.label = name,
                 .blueprint_id = "bp", .base_currency = head[2],
-                .quote_currency = head[3], .kind = kind});
+                .quote_currency = head[3], .kind = kind,
+                .volatility_type = head[4], .shift = std::stod(head[5])});
 
         hedgr::ui::icon::load_ui_fonts(15.0f);
         ImGui::GetIO().DisplaySize = ImVec2(1000.0f, 700.0f);

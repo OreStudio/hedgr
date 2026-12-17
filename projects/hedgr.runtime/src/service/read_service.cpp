@@ -698,7 +698,7 @@ bool read_service::apply(const model::event::event& ev) {
             market_.apply_published_curves(ev.instance_id, ev.account_id,
                 ev.published_curves, ev.published_curves_error);
             market_.apply_surface_blueprints(ev.instance_id, ev.account_id,
-                ev.surface_blueprints, ev.surface_blueprints_error);
+                ev.surface_blueprints, ev.surface_blueprints_errors);
             market_.apply_instruments(ev.instance_id, ev.account_id,
                 ev.instruments, ev.instruments_error);
         } else {

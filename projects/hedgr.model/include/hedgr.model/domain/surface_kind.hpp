@@ -20,7 +20,10 @@
 #ifndef HEDGR_MODEL_DOMAIN_SURFACE_KIND_HPP
 #define HEDGR_MODEL_DOMAIN_SURFACE_KIND_HPP
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace hedgr::model::domain {
 
@@ -36,6 +39,21 @@ enum class surface_kind : std::uint8_t {
     fx = 0,
     ir = 1,
 };
+
+/** @brief How many kinds there are, for a table indexed by kind. */
+inline constexpr std::size_t surface_kind_count = 2;
+
+/**
+ * @brief Why each kind's blueprint list could not be read, indexed by kind;
+ * empty for a kind that answered. Kept per kind because one kind failing -
+ * an older deployment without the IR list - says nothing about the other.
+ */
+using surface_kind_errors = std::array<std::string, surface_kind_count>;
+
+/** @brief The slot of @p kind in a table indexed by kind. */
+[[nodiscard]] constexpr std::size_t index_of(surface_kind kind) {
+    return static_cast<std::size_t>(kind);
+}
 
 }
 

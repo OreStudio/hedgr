@@ -583,3 +583,22 @@ TEST_CASE("an IR surface is read through its own operation, as a cube",
     CHECK(fact.surface_terms == std::vector<std::string>{"5Y", "10Y"});
     CHECK(fact.surface_values.size() == 12);
 }
+
+TEST_CASE("a failed IR blueprint list leaves the FX list and its error alone",
+    "[link][market][surface]") {
+    /* An older deployment answers the FX list and has no IR operation. */
+    fake_link link;
+    link.blueprints = {session::surface_blueprint{.id = "bp-fx",
+        .name = "EURUSD_SSVI", .base_currency = "EUR", .quote_currency = "USD"}};
+    link.ir_blueprints_error = session::session_error{
+        .code = session::session_errc::read_refused,
+        .message = "no such operation"};
+    const auto fact = market_read(link, catalogue_request());
+    REQUIRE(fact.surface_blueprints.size() == 1);
+    CHECK(fact.surface_blueprints[0].name == "EURUSD_SSVI");
+    using model::domain::surface_kind;
+    CHECK(fact.surface_blueprints_errors[index_of(surface_kind::fx)].empty());
+    CHECK(fact.surface_blueprints_errors[index_of(surface_kind::ir)].find(
+              "the IR surfaces could not be read")
+        == 0);
+}

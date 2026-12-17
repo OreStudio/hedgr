@@ -953,8 +953,9 @@ session_client::fx_vol_surface_blueprints(std::uint32_t limit) const {
                     .party_id = blueprint.party_id.is_nil()
                         ? std::string{}
                         : boost::uuids::to_string(blueprint.party_id),
-                    .series_id = boost::uuids::to_string(
-                        blueprint.output_series_id)});
+                    .series_id = blueprint.output_series_id.is_nil()
+                        ? std::string{}
+                        : boost::uuids::to_string(blueprint.output_series_id)});
             }
             offset += static_cast<std::uint32_t>(answer->blueprints.size());
             if (answer->blueprints.empty() || blueprints.size() >= answer->total)
@@ -1006,6 +1007,7 @@ result<surface_grid> session_client::published_fx_vol_surface(
             .model = answer->model,
             .strike_convention = answer->strike_convention,
             .delta_type = answer->delta_type,
+            .stale_stated = true,
             .stale = answer->stale,
             .published_at_ns = answer->published_at
                 ? std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -1071,8 +1073,9 @@ session_client::ir_vol_surface_blueprints(std::uint32_t limit) const {
                     .terms = blueprint.output_terms,
                     .volatility_type = blueprint.volatility_type,
                     .shift = blueprint.shift,
-                    .series_id = boost::uuids::to_string(
-                        blueprint.output_series_id)});
+                    .series_id = blueprint.output_series_id.is_nil()
+                        ? std::string{}
+                        : boost::uuids::to_string(blueprint.output_series_id)});
             }
             offset += static_cast<std::uint32_t>(answer->blueprints.size());
             if (answer->blueprints.empty() || blueprints.size() >= answer->total)
@@ -1143,13 +1146,19 @@ result<surface_grid> session_client::published_ir_vol_surface(
             const auto found = std::ranges::find(axis, name);
             return static_cast<std::size_t>(found - axis.begin());
         };
-        const auto terms = grid.terms.size();
+        /*
+         * An answer that names no terms is one layer, as the surface table
+         * reads it, and each point goes to that layer whatever term it names.
+         */
+        const auto terms = std::max<std::size_t>(grid.terms.size(), 1);
         const auto strikes = grid.strikes.size();
         grid.values.assign(grid.expiries.size() * terms * strikes,
             std::numeric_limits<double>::quiet_NaN());
         for (const auto& point : answer->points) {
             const auto e = index_of(grid.expiries, point.expiry);
-            const auto t = index_of(grid.terms, point.term);
+            const auto t = grid.terms.empty()
+                ? std::size_t{0}
+                : index_of(grid.terms, point.term);
             const auto s = index_of(grid.strikes, point.strike_level);
             if (e < grid.expiries.size() && t < terms && s < strikes)
                 grid.values[(e * terms + t) * strikes + s] = point.volatility;

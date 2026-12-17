@@ -87,6 +87,7 @@ struct fake_session_link final : session::transport::session_link {
     std::optional<session::transport::session_error> curves_error;
     std::optional<session::transport::session_error> curve_sets_error;
     std::optional<session::transport::session_error> blueprints_error;
+    std::optional<session::transport::session_error> ir_blueprints_error;
     std::optional<session::transport::session_error> surface_error;
     std::optional<session::transport::session_error> observations_error;
     std::optional<session::transport::session_error> image_error;
@@ -404,6 +405,8 @@ struct fake_session_link final : session::transport::session_link {
     [[nodiscard]] session::transport::result<
         std::vector<session::transport::surface_blueprint>>
     ir_vol_surface_blueprints(std::uint32_t) const override {
+        if (ir_blueprints_error)
+            return std::unexpected(*ir_blueprints_error);
         return ir_blueprints;
     }
 

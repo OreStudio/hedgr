@@ -232,3 +232,38 @@ TEST_CASE("a volatility reads in basis points when normal, percent otherwise",
         sizeof(text), true);
     CHECK(std::string{text} == "none");
 }
+
+TEST_CASE("a flat sheet still has a colour scale to draw with",
+    "[surface][plot]") {
+    /*
+     * The plot library divides by (high - low) to colour a vertex, so a sheet
+     * with one quote, or none, must not reach it with the two equal.
+     */
+    const auto gap = std::numeric_limits<double>::quiet_NaN();
+    const published one({"1M", "2M"}, {"25D", "ATM"}, {gap, 0.09, gap, gap});
+    REQUIRE(one.row != nullptr);
+    render::surface_plot plot;
+    render::update_surface_plot(plot, {.version = one.surfaces.version(one.handle)},
+        *one.row, one.surfaces);
+    CHECK(plot.low < plot.high);
+    CHECK(plot.low < 0.09);
+    CHECK(plot.high > 0.09);
+    CHECK(std::ranges::all_of(plot.zs, [](double v) { return v == 0.09; }));
+
+    const published none({"1M"}, {"25D", "ATM"}, {gap, gap});
+    REQUIRE(none.row != nullptr);
+    render::surface_plot empty;
+    render::update_surface_plot(empty, {.version = none.surfaces.version(none.handle)},
+        *none.row, none.surfaces);
+    CHECK(empty.low < empty.high);
+    CHECK(empty.gaps == 2);
+    CHECK(std::ranges::all_of(empty.zs, [](double v) { return std::isfinite(v); }));
+}
+
+TEST_CASE("a normal volatility type is known in any case", "[surface][format]") {
+    CHECK(render::is_normal_volatility("nvol"));
+    CHECK(render::is_normal_volatility("NVOL"));
+    CHECK(render::is_normal_volatility("Normal"));
+    CHECK_FALSE(render::is_normal_volatility("lognormal"));
+    CHECK_FALSE(render::is_normal_volatility(""));
+}

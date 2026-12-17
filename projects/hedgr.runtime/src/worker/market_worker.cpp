@@ -248,15 +248,15 @@ void run_market_read(transport::session_link& link, const read_request& request,
              * logged as one. A kind whose read fails leaves the other listed
              * and says which kind failed.
              */
-            const auto take = [&](const auto& surfaces, std::string_view kind) {
+            using hedgr::model::domain::surface_kind;
+            const auto take = [&](const auto& surfaces, surface_kind kind) {
                 if (!surfaces) {
                     const auto why = std::format("the {} surfaces could not be "
                                                  "read: {}",
-                        kind, transport::describe(surfaces.error()));
+                        kind == surface_kind::ir ? "IR" : "FX",
+                        transport::describe(surfaces.error()));
                     ORES_LOG_SEV(lg(), ores::logging::warn) << why;
-                    if (!answer.surface_blueprints_error.empty())
-                        answer.surface_blueprints_error += "; ";
-                    answer.surface_blueprints_error += why;
+                    answer.surface_blueprints_errors[index_of(kind)] = why;
                     return;
                 }
                 for (const auto& blueprint : *surfaces) {
@@ -277,8 +277,10 @@ void run_market_read(transport::session_link& link, const read_request& request,
                             .series_id = blueprint.series_id});
                 }
             };
-            take(link.fx_vol_surface_blueprints(surface_blueprint_limit), "FX");
-            take(link.ir_vol_surface_blueprints(surface_blueprint_limit), "IR");
+            take(link.fx_vol_surface_blueprints(surface_blueprint_limit),
+                surface_kind::fx);
+            take(link.ir_vol_surface_blueprints(surface_blueprint_limit),
+                surface_kind::ir);
 
             if (const auto curves = link.published_curves(curve_heads_limit);
                 curves) {

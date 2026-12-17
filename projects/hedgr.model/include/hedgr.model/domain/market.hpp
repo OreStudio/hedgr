@@ -671,6 +671,13 @@ struct surface_facts final {
     /** @brief Which delta the strike columns are, such as spot or forward. */
     std::string delta_type;
 
+    /**
+     * @brief Whether the read carries the deployment's staleness verdict: an
+     * FX read does, an IR read does not, and a surface without one is judged
+     * by its age instead.
+     */
+    bool stale_stated = false;
+
     /** @brief Whether the deployment judges the surface stale. */
     bool stale = false;
 
@@ -687,11 +694,14 @@ struct surface_facts final {
  * @brief Whether a session acting as @p party may open @p blueprint.
  *
  * A blueprint that names no party is offered: the deployment said nothing
- * about whose it is, so the read is left to answer.
+ * about whose it is, so the read is left to answer. A session whose party is
+ * not known yet is offered every blueprint for the same reason: hiding them
+ * all would say the deployment has none.
  */
 [[nodiscard]] inline bool party_may_open(const surface_blueprint& blueprint,
     std::string_view party) {
-    return blueprint.party_id.empty() || blueprint.party_id == party;
+    return party.empty() || blueprint.party_id.empty()
+        || blueprint.party_id == party;
 }
 
 /** @brief The three resolutions a live series keeps. */

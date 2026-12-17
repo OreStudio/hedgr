@@ -174,6 +174,8 @@ TEST_CASE("a party is offered its own copy of a blueprint and no other's",
     CHECK(party_may_open(mine, "p-acme"));
     CHECK_FALSE(party_may_open(theirs, "p-acme"));
     CHECK(party_may_open(unowned, "p-acme"));
+    /* A session whose party is not known yet is not shown an empty list. */
+    CHECK(party_may_open(theirs, ""));
 }
 
 TEST_CASE("an IR cube keeps each expiry's terms together when it reorders",

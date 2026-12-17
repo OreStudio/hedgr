@@ -24,6 +24,7 @@
 #include "hedgr.ui/export.hpp"
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hedgr::ui::render {
@@ -139,6 +140,12 @@ HEDGR_UI_EXPORT bool update_surface_plot(surface_plot& plot,
  */
 HEDGR_UI_EXPORT int format_volatility(double value, char* buffer, int size,
     bool normal);
+
+/**
+ * @brief Whether a blueprint's volatility type is normal (an absolute rate
+ * move, read in basis points): "nvol" or "normal", in any case.
+ */
+[[nodiscard]] HEDGR_UI_EXPORT bool is_normal_volatility(std::string_view type);
 
 }
 

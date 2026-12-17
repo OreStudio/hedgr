@@ -281,8 +281,8 @@ struct event final {
      */
     std::vector<domain::surface_blueprint> surface_blueprints;
 
-    /** @brief Why the surface blueprint read failed, for series_catalogue. */
-    std::string surface_blueprints_error;
+    /** @brief Why each kind's blueprint read failed, for series_catalogue. */
+    domain::surface_kind_errors surface_blueprints_errors;
 
     /** @brief The series a points event is about, for series_points. */
     std::string series_id;

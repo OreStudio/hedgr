@@ -246,6 +246,10 @@ struct command final {
     /** @brief Whether that blueprint is an FX or an IR surface. */
     domain::surface_kind surface_kind = domain::surface_kind::fx;
 
+    /** @brief An IR blueprint's volatility type and shift, for the window. */
+    std::string surface_volatility_type;
+    double surface_shift = 0.0;
+
     /** @brief The currency a rate ladder is quoted in, for load_rate_ladder. */
     std::string currency;
 

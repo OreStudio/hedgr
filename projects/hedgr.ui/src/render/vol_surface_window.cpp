@@ -119,21 +119,6 @@ void draw_surface(surface_plot& plot, const surface_plot_key& key,
     return names.empty() ? 0 : names.size() / 2;
 }
 
-/**
- * @brief The blueprint a window shows, from the session's catalogue, for the
- * facts only the blueprint states (an IR surface's volatility type and shift).
- */
-[[nodiscard]] const model::domain::surface_blueprint* blueprint_of(
-    const render_input& input, model::state::session_handle session,
-    std::string_view blueprint_id) {
-    const auto* catalogue = input.market.catalogue(
-        input.sessions.instance_id(session), input.sessions.account_id(session));
-    if (catalogue == nullptr)
-        return nullptr;
-    const auto found = std::ranges::find_if(catalogue->surfaces,
-        [&](const auto& blueprint) { return blueprint.id == blueprint_id; });
-    return found != catalogue->surfaces.end() ? &*found : nullptr;
-}
 
 
 /**
@@ -365,13 +350,18 @@ void render_vol_surface(window_handle handle, const render_input& input,
 
     /*
      * Staleness is the deployment's verdict against its threshold for the
-     * kind. A published surface is not a tick stream, so the client's own age
-     * thresholds would judge it by the wrong clock.
+     * kind, when the read states one: a published surface is not a tick
+     * stream, so the client's own age thresholds would judge it by the wrong
+     * clock. A read that states no verdict - every IR read - is judged by its
+     * age, which is the only fact left.
      */
     using hedgr::model::domain::data_health;
     const auto health = !has_grid ? data_health::unavailable
-        : row->facts.stale        ? data_health::stale
-                                  : data_health::live;
+        : !row->facts.stale_stated
+        ? hedgr::model::domain::assess_data_health(row->as_of_ns,
+              input.wall_now_ns, hedgr::model::domain::fx_health_thresholds)
+        : row->facts.stale ? data_health::stale
+                           : data_health::live;
     set_health_foot(foot, health, row != nullptr ? row->as_of_ns : 0,
         input.wall_now_ns, reading);
     widget::set_view_foot(foot, verdict);
@@ -389,19 +379,17 @@ void render_vol_surface(window_handle handle, const render_input& input,
             ImGui::SameLine();
             ImGui::TextUnformatted(window->base_currency.c_str());
         }
-        if (const auto* blueprint
-            = blueprint_of(input, *session, window->blueprint_id);
-            blueprint != nullptr && !blueprint->volatility_type.empty()) {
+        if (!window->volatility_type.empty()) {
             ImGui::SameLine(0.0f, gap);
             widget::caption("Volatility",
                 "Normal (nvol) or lognormal, and the shift a shifted "
                 "lognormal is quoted with.");
             ImGui::SameLine();
-            if (blueprint->shift != 0.0)
-                ImGui::Text("%s, shift %g", blueprint->volatility_type.c_str(),
-                    blueprint->shift);
+            if (window->shift != 0.0)
+                ImGui::Text("%s, shift %g", window->volatility_type.c_str(),
+                    window->shift);
             else
-                ImGui::TextUnformatted(blueprint->volatility_type.c_str());
+                ImGui::TextUnformatted(window->volatility_type.c_str());
         }
     } else if (!window->base_currency.empty()) {
         ImGui::SameLine(0.0f, gap);
@@ -488,11 +476,8 @@ void render_vol_surface(window_handle handle, const render_input& input,
                 .version = found ? input.surfaces.version(*found) : 0,
                 .as_of_ns = row->as_of_ns,
                 .strike_index = strike_index};
-            const auto* blueprint
-                = blueprint_of(input, *session, window->blueprint_id);
-            const bool normal = is_ir && blueprint != nullptr
-                && (blueprint->volatility_type == "nvol"
-                    || blueprint->volatility_type == "normal");
+            const bool normal
+                = is_ir && is_normal_volatility(window->volatility_type);
             /*
              * Three readings of the one row already held: the picture, the
              * numbers behind it, and one expiry's smile. None asks the

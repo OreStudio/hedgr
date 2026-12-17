@@ -20,6 +20,7 @@
 #include "hedgr.ui/render/surface_plot.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -154,6 +155,17 @@ bool update_surface_plot(surface_plot& plot, const surface_plot_key& key,
     fill_gaps(plot, columns, rows);
 
     /*
+     * The plot library colours a vertex at (z - low) / (high - low), which is
+     * NaN on a flat sheet - one quote, or none - and reads its colormap out of
+     * bounds just as a NaN height does. A flat sheet gets a scale around it.
+     */
+    if (plot.high <= plot.low) {
+        const auto pad = std::max(std::abs(plot.low) * 0.01, 1e-6);
+        plot.low -= pad;
+        plot.high += pad;
+    }
+
+    /*
      * The axis ticks are the grid's own labels: a strike is a name, not a
      * number, so the coordinate is its position and the label is what the
      * blueprint called it. The text is copied because the plot library keeps
@@ -192,6 +204,15 @@ int format_volatility(double value, char* buffer, int size, bool normal) {
         return std::snprintf(buffer, room, "none");
     return normal ? std::snprintf(buffer, room, "%.1f bp", value * 1e4)
                   : std::snprintf(buffer, room, "%.2f%%", value * 100.0);
+}
+
+bool is_normal_volatility(std::string_view type) {
+    const auto same = [&](std::string_view name) {
+        return std::ranges::equal(type, name, [](char a, char b) {
+            return std::tolower(static_cast<unsigned char>(a)) == b;
+        });
+    };
+    return same("nvol") || same("normal");
 }
 
 }
