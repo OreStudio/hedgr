@@ -1498,6 +1498,21 @@ TEST_CASE("a ladder row opens the rates window on its ladder, and turns it",
     CHECK(ladder().currency == "GBP");
     CHECK(ladder().instrument_type == "ois");
     CHECK(ladder().label == "GBP OIS");
+
+    /* A ladder chosen in the window's own combos is still chosen on restart. */
+    command configure;
+    configure.kind = command_kind::configure_rate_ladder;
+    configure.instance_id = instance_id;
+    configure.account_id = "a-1";
+    configure.window_id = std::format("rates:{}:a-1", instance_id);
+    configure.currency = "EUR";
+    configure.instrument_type = "ir_swap";
+    configure.curve_label = "EUR swaps";
+    w.push(std::move(configure));
+    CHECK(ladder().currency == "EUR");
+    w.restart();
+    CHECK(ladder().currency == "EUR");
+    CHECK(ladder().instrument_type == "ir_swap");
 }
 
 TEST_CASE("removing the account gives back what its mini plots held",

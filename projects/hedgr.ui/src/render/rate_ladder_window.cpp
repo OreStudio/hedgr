@@ -174,7 +174,7 @@ void render_rate_ladder(hedgr::model::state::window_handle handle,
     const bool has_rungs = ladder != nullptr && !ladder->rungs.empty();
 
     auto facts = session_view_facts(input, handle);
-    facts.reading = row == nullptr || reading;
+    facts.reading = !window->currency.empty() && (row == nullptr || reading);
     facts.read_failure = row != nullptr ? std::string_view{row->error}
                                         : std::string_view{};
     facts.has_data = has_rungs;

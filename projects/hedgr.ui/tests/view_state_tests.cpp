@@ -858,6 +858,46 @@ TEST_CASE("the market data browser shows the mark for each catalogue state",
     CHECK(drew(window_frame(desk, handle, state), shape) == view_state::none);
 }
 
+TEST_CASE("a refused instrument re-read keeps the rows it had",
+    "[view_state][series_browser]") {
+    hedgr::testing::headless_imgui imgui;
+    theme::apply_theme();
+    hedgr::testing::desk desk;
+    desk.sessions.set_status(desk.session, session_status::authenticated);
+    desk.market.apply_instruments("i", "a",
+        {model::domain::market_instrument{.instrument_id = "i-1",
+            .kind = "pair", .name = "AUD/USD", .currency = "USD",
+            .base_currency = "AUD", .quote_currency = "USD",
+            .instrument_type = "fx_spot", .quote_type = "rate",
+            .sources = {{.provider_code = "bloomberg",
+                .provider_kind = "data_vendor", .series_id = "s-1",
+                .as_of_ns = 1}},
+            .party_id = "p1"}});
+    desk.market.apply_instruments("i", "a", {}, "the instance did not answer");
+    const auto handle = desk.open(window_kind::series_browser,
+        model::domain::series_browser_state{});
+    render::window_ui_state state;
+    const auto frame = window_frame(desk, handle, state);
+    CHECK(frame.says("AUD/USD"));
+    CHECK_FALSE(frame.says("the instance did not answer"));
+}
+
+TEST_CASE("a rates window with no currency asks for one rather than reading",
+    "[view_state][rate_ladder]") {
+    hedgr::testing::headless_imgui imgui;
+    theme::apply_theme();
+    hedgr::testing::desk desk;
+    desk.sessions.set_status(desk.session, session_status::authenticated);
+    const auto handle = desk.open(window_kind::rate_ladder,
+        model::domain::rate_ladder_state{});
+    render::window_ui_state state;
+    const shapes shape;
+    CHECK(drew(window_frame(desk, handle, state), shape)
+        == view_state::no_data);
+    const auto frame = window_frame(desk, handle, state, body_centre);
+    CHECK(frame.says("Choose a currency to read its ladder."));
+}
+
 TEST_CASE("a market row draws its name inside its own column",
     "[view_state][series_browser][rows]") {
     /*

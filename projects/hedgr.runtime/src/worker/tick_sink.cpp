@@ -108,10 +108,23 @@ void tick_sink::on_tick(const session::market::tick& tick) {
         return;
     }
 
-    for (auto& entry : found->second) {
-        if (attributed && !entry.provider_code.empty()
-            && entry.provider_code != producer->second)
-            continue;
+    /*
+     * The series its provider names comes first; one that names no provider
+     * takes the tick only when no series names this one, so a catalogue row
+     * watched first cannot take another provider's series' ticks.
+     */
+    auto& entries = found->second;
+    auto target = entries.end();
+    if (attributed)
+        target = std::ranges::find_if(entries, [&](const auto& entry) {
+            return entry.provider_code == producer->second;
+        });
+    if (target == entries.end())
+        target = std::ranges::find_if(entries, [&](const auto& entry) {
+            return !attributed || entry.provider_code.empty();
+        });
+    if (target != entries.end()) {
+        auto& entry = *target;
         const bool first = entry.aggregator.ticks() == 0;
         entry.aggregator.on_tick(tick.at_ns, tick.value);
         ticks_.fetch_add(1, std::memory_order_relaxed);
@@ -121,7 +134,6 @@ void tick_sink::on_tick(const session::market::tick& tick) {
                 << "' from producer '" << tick.source << "' at '"
                 << tick.at_ns << "'";
         }
-        return;
     }
 }
 

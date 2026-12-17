@@ -133,6 +133,35 @@ TEST_CASE("a series watched without a provider takes any producer's tick",
     CHECK(sink.ticks() == 1);
 }
 
+TEST_CASE("a provider's own series takes its ticks before one naming none",
+    "[sink][routing]") {
+    /*
+     * The series naming no provider is watched first, so a first-match walk
+     * would hand it every bloomberg tick and leave bloomberg's series empty.
+     */
+    worker::tick_sink sink;
+    sink.set_feeds(bright_faraday_feeds());
+    sink.watch(series_handle{0, 1}, std::string{eur_uri});
+    sink.watch(series_handle{1, 1}, std::string{eur_uri}, "bloomberg");
+
+    constexpr std::int64_t hour_ns = 3'600'000'000'000;
+    sink.on_tick(tick_from("bloomberg-a", 1'000, 1.17));
+    sink.on_tick(tick_from("bloomberg-a", 2 * hour_ns, 1.18));
+    std::vector<hedgr::model::state::series_bucket> closed;
+    REQUIRE(sink.drain(closed) > 0);
+    for (const auto& bucket : closed)
+        CHECK(bucket.series == series_handle{1, 1});
+
+    /* A producer no series names still lands on the one naming none. */
+    closed.clear();
+    sink.on_tick(tick_from("demo-a", 3 * hour_ns, 1.35));
+    sink.on_tick(tick_from("demo-a", 5 * hour_ns, 1.36));
+    REQUIRE(sink.drain(closed) > 0);
+    CHECK(std::ranges::any_of(closed, [](const auto& bucket) {
+        return bucket.series == series_handle{0, 1};
+    }));
+}
+
 TEST_CASE("rewatching the same series and provider keeps its buckets",
     "[sink][routing]") {
     worker::tick_sink sink;

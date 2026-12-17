@@ -399,8 +399,13 @@ void instance_manager::handle(command::command& cmd) {
          * ladder the window now shows, and a refresh that arrives while it is
          * out reads the same one rather than the ladder it replaced.
          */
-        if (window_service_.configure_rate_ladder(cmd))
+        if (window_service_.configure_rate_ladder(cmd)) {
+            if (window_service_.has_store()) {
+                if (auto refused = window_service_.save_window(cmd.window_id))
+                    raise(std::move(refused->key), std::move(refused->message));
+            }
             read_service_.load_rate_ladder(cmd);
+        }
         break;
     case command::command_kind::disconnect_session:
         complete_session(session_service_.disconnect(cmd));

@@ -103,8 +103,11 @@ TEST_CASE("a kind narrows the list and never changes what a row is",
     render::update_series_browser_view(view, query(1, "", "curve"),
         instruments);
     CHECK(ids(view, instruments) == strings{"c1", "c2"});
-    /* The facet lists the kinds the rows hold, each once, in that order. */
-    CHECK(view.kinds == strings{"curve"});
+    /*
+     * The facet lists every kind the instruments hold, each once, in their
+     * order: choosing one never takes the others out of the combo.
+     */
+    CHECK(view.kinds == strings{"pair", "curve", "surface"});
 
     render::update_series_browser_view(view, query(1), instruments);
     CHECK(view.rows.size() == 4);
@@ -113,29 +116,46 @@ TEST_CASE("a kind narrows the list and never changes what a row is",
     render::update_series_browser_view(view, query(1, "", "ladder"),
         instruments);
     CHECK(view.rows.empty());
-    CHECK(view.kinds.empty());
+    CHECK(view.kinds == strings{"pair", "curve", "surface"});
+}
+
+TEST_CASE("a filter that matches nothing keeps the providers to choose from",
+    "[browser][view][providers]") {
+    const std::vector instruments{
+        instrument("a", "curve", "AUD-AONIA", "AUD", {}, {}, {"bloomberg"}),
+        instrument("b", "pair", "GBP/USD", "USD", {}, {}, {"ice"})};
+    render::series_browser_view view;
+    render::update_series_browser_view(view,
+        query(1, "zzz", {}, "bloomberg"), instruments);
+    CHECK(view.rows.empty());
+    CHECK(view.providers == strings{"bloomberg", "ice"});
 }
 
 TEST_CASE("a hidden provider hides an instrument only when nothing else quotes it",
     "[browser][view][providers]") {
-    const std::vector instruments{
-        instrument("defn", "curve", "AUD-AONIA", "AUD", {}, {}, {"ore"}),
+    auto defn = instrument("defn", "curve", "AUD-AONIA", "AUD", {}, {}, {"ore"});
+    defn.sources.front().stale = true;
+    const std::vector instruments{defn,
         instrument("both", "curve", "AUD-SWAP", "AUD", {}, {},
-            {"ore", "bloomberg"})};
+            {"ore", "bloomberg"}),
+        instrument("live", "curve", "AUD-BBSW", "AUD", {}, {}, {"ore"})};
     const std::vector<std::string> hidden{"ore"};
     render::series_browser_view view;
     auto q = query(1);
     q.hidden_providers = hidden;
     CHECK(render::update_series_browser_view(view, q, instruments));
     /*
-     * The curve only the reference provider quotes is hidden; the one a vendor
-     * also quotes stays, because there is still something to price it with.
+     * The stale curve only the reference provider quotes is hidden. The one a
+     * vendor also quotes stays, because there is still something to price it
+     * with, and so does the one whose reference source holds current data:
+     * a deployment that quotes its curves only that way would otherwise list
+     * none.
      */
-    CHECK(ids(view, instruments) == strings{"both"});
+    CHECK(ids(view, instruments) == strings{"both", "live"});
 
     q.hidden_providers = {};
     CHECK(render::update_series_browser_view(view, q, instruments));
-    CHECK(ids(view, instruments) == strings{"defn", "both"});
+    CHECK(ids(view, instruments) == strings{"defn", "both", "live"});
 }
 
 TEST_CASE("the view matches the name, the currencies, the types and the providers",

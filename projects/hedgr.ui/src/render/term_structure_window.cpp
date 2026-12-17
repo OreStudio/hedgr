@@ -133,11 +133,16 @@ void render_term_structure(window_handle handle, const render_input& input,
     const bool reading = row != nullptr
         && row->state == hedgr::model::state::curve_state::reading;
     auto facts = session_view_facts(input, handle);
-    facts.reading = row == nullptr || reading;
+    const bool names_curve = !terms->curve_key.empty();
+    facts.reading = names_curve && (row == nullptr || reading);
     facts.read_failure = row != nullptr ? std::string_view{row->error}
                                         : std::string_view{};
     facts.has_data = has_data;
-    facts.empty_what = "This curve holds no points.";
+    facts.empty_what = names_curve
+        ? "This curve holds no points."
+        : "This window names no published curve: it was saved by an older "
+          "Hedgr that assembled curves from series. Open the curve again "
+          "from the market window.";
     const auto verdict = widget::view_state_of(facts);
     trace_view_state("term structure", terms->label, foot.identity, state,
         verdict);

@@ -19,7 +19,10 @@
  */
 #include "hedgr.model/domain/window_json_io.hpp"
 #include <format>
+#include <optional>
 #include <rfl/json.hpp>
+#include <string>
+#include <vector>
 #include <stdexcept>
 #include <utility>
 
@@ -101,8 +104,22 @@ window_state_from_json(window_kind kind, std::string_view json) {
         return read_shape<command_centre_state>(json);
     case window_kind::series_browser:
         return read_shape<series_browser_state>(json);
-    case window_kind::term_structure:
-        return read_shape<term_structure_state>(json);
+    case window_kind::term_structure: {
+        auto state = read_shape<term_structure_state>(json);
+        /*
+         * An older Hedgr assembled curves from series and saved their members.
+         * Its key names no published curve, so it is dropped: the window then
+         * says it names none, rather than reading a key nothing publishes.
+         */
+        struct assembled_curve {
+            std::optional<std::vector<std::string>> member_ids;
+        };
+        const auto assembled = rfl::json::read<assembled_curve>(std::string{json});
+        if (state && assembled && assembled->member_ids
+            && !assembled->member_ids->empty())
+            std::get<term_structure_state>(*state).curve_key.clear();
+        return state;
+    }
     case window_kind::crm_matrix:
         return read_shape<crm_matrix_state>(json);
     case window_kind::mini_plot:

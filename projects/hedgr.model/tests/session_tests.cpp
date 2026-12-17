@@ -121,13 +121,13 @@ TEST_CASE("a chart saved before charts kept a view reads with none",
     CHECK_FALSE(chart->view.has_value());
 }
 
-TEST_CASE("a curve saved with tenor members reads as its published curve",
+TEST_CASE("a curve saved with tenor members names no published curve",
     "[window]") {
     /*
      * A workspace saved while curves could be assembled from a series per
-     * tenor carries the members. The curve is now always the one the
-     * deployment publishes under its key, so the members are dropped and the
-     * window reads that key: it then draws, or shows the deployment's refusal.
+     * tenor carries the members, and its key is the series', not a published
+     * curve's. Reading it would ask for a curve nothing publishes, so the key
+     * is dropped and the window says why it shows nothing.
      */
     const auto decoded = domain::window_state_from_json(
         domain::window_kind::term_structure,
@@ -137,7 +137,15 @@ TEST_CASE("a curve saved with tenor members reads as its published curve",
     const auto* terms = std::get_if<domain::term_structure_state>(&*decoded);
     REQUIRE(terms != nullptr);
     CHECK(terms->label == "IR AUD");
-    CHECK(terms->curve_key == "s-curve");
+    /* Its key was an assembly of series, not a published curve. */
+    CHECK(terms->curve_key.empty());
+
+    const auto published = domain::window_state_from_json(
+        domain::window_kind::term_structure,
+        R"({"label":"IR AUD","curve_key":"s-curve"})");
+    REQUIRE(published.has_value());
+    CHECK(std::get<domain::term_structure_state>(*published).curve_key
+        == "s-curve");
 }
 
 TEST_CASE("every window kind's text parses back to the kind", "[window]") {

@@ -131,14 +131,17 @@ bool update_series_browser_view(series_browser_view& view,
      * An instrument is listed while it still has a provider to show. Hiding a
      * reference provider must not hide a curve a data vendor also quotes, so
      * the test is whether anything visible is left, not whether anything is
-     * hidden.
+     * hidden. A hidden source that holds current data still counts: a
+     * deployment may quote a curve only through a reference provider, and
+     * hiding that would hide every curve it has.
      */
     const auto sourced = [&](const domain::market_instrument& instrument) {
         if (instrument.sources.empty())
             return true;
         return std::any_of(instrument.sources.begin(),
             instrument.sources.end(), [&](const auto& source) {
-                return !hidden(source.provider_code);
+                return !hidden(source.provider_code)
+                    || (source.as_of_ns != 0 && !source.stale);
             });
     };
     const auto names_provider = [](const domain::market_instrument& instrument,
@@ -152,41 +155,36 @@ bool update_series_browser_view(series_browser_view& view,
     view.rows.clear();
     view.kinds.clear();
     view.providers.clear();
+    /*
+     * The facets come from every instrument that can be listed, before the
+     * kind, provider and text cuts: a kind with no instrument is not offered,
+     * yet choosing one kind or typing a filter never takes the others out of
+     * the combos, nor drops the provider chosen. The kinds keep the
+     * deployment's order, which is why they need no ranking of their own; the
+     * providers are sorted so the combo reads alphabetically whatever order
+     * the instruments arrived in.
+     */
     for (std::size_t i = 0; i < instruments.size(); ++i) {
         const auto& instrument = instruments[i];
+        if (!sourced(instrument))
+            continue;
+        if (std::find(view.kinds.begin(), view.kinds.end(), instrument.kind)
+            == view.kinds.end())
+            view.kinds.push_back(instrument.kind);
+        for (const auto& source : instrument.sources)
+            if (std::find(view.providers.begin(), view.providers.end(),
+                    source.provider_code)
+                == view.providers.end())
+                view.providers.push_back(source.provider_code);
         if (!query.kind.empty() && instrument.kind != query.kind)
             continue;
         if (!query.provider.empty()
             && !names_provider(instrument, query.provider))
             continue;
-        if (!sourced(instrument))
-            continue;
         if (!names_text(instrument, query.filter))
             continue;
         view.rows.push_back(static_cast<std::uint32_t>(i));
     }
-
-    /*
-     * The facets come from the rows, not the other way round: a kind with no
-     * instrument is not offered, and every provider listed is one a row can be
-     * narrowed to. The kinds keep the deployment's order, which is why they
-     * need no ranking of their own; the providers are sorted so the combo reads
-     * alphabetically whatever order the instruments arrived in.
-     */
-    view.kinds.clear();
-    for (const auto at : view.rows) {
-        const auto& kind = instruments[at].kind;
-        if (std::find(view.kinds.begin(), view.kinds.end(), kind)
-            == view.kinds.end())
-            view.kinds.push_back(kind);
-    }
-    view.providers.clear();
-    for (const auto at : view.rows)
-        for (const auto& source : instruments[at].sources)
-            if (std::find(view.providers.begin(), view.providers.end(),
-                    source.provider_code)
-                == view.providers.end())
-                view.providers.push_back(source.provider_code);
     std::sort(view.providers.begin(), view.providers.end());
     return true;
 }
