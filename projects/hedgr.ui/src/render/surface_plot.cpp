@@ -215,4 +215,15 @@ bool is_normal_volatility(std::string_view type) {
     return same("nvol") || same("normal");
 }
 
+ImPlot3DQuat orbit_surface(const ImPlot3DQuat& rotation, ImVec2 delta) {
+    constexpr float per_pixel = 3.1415f / 180.0f;
+    const auto up = rotation * ImPlot3DPoint(0.0f, 0.0f, 1.0f);
+    const ImPlot3DPoint axis(0.0f, 0.0f, up.z < 0.0f ? -1.0f : 1.0f);
+    const ImPlot3DQuat tilt(delta.y * per_pixel, ImPlot3DPoint(1.0f, 0.0f, 0.0f));
+    const ImPlot3DQuat spin(delta.x * per_pixel, axis);
+    auto turned = tilt * rotation * spin;
+    turned.Normalize();
+    return turned;
+}
+
 }

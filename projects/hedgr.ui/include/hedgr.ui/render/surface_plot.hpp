@@ -22,6 +22,8 @@
 
 #include "hedgr.model/state/surface_table.hpp"
 #include "hedgr.ui/export.hpp"
+#include "imgui.h"
+#include "implot3d.h"
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -140,6 +142,19 @@ HEDGR_UI_EXPORT bool update_surface_plot(surface_plot& plot,
  */
 HEDGR_UI_EXPORT int format_volatility(double value, char* buffer, int size,
     bool normal);
+
+/**
+ * @brief @p rotation turned by a drag of @p delta pixels, as ImPlot3D turns
+ * it on its own right-drag: across orbits the box about its vertical axis,
+ * up and down tilts it towards or away from the reader, a degree a pixel.
+ *
+ * ImPlot3D 0.4 rotates on the right button and pans on the left, and a pan
+ * slides the surface out through its own axes. The surface window turns the
+ * left drag into this orbit instead, which is the gesture a reader reaches
+ * for first.
+ */
+[[nodiscard]] HEDGR_UI_EXPORT ImPlot3DQuat orbit_surface(
+    const ImPlot3DQuat& rotation, ImVec2 delta);
 
 /**
  * @brief Whether a blueprint's volatility type is normal (an absolute rate

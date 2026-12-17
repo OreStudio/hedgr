@@ -34,6 +34,7 @@
 #include "imgui.h"
 #include "implot.h"
 #include "implot3d.h"
+#include "implot3d_internal.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -79,8 +80,28 @@ void draw_surface(surface_plot& plot, const surface_plot_key& key,
         return;
     }
 
+    /*
+     * The controls are the library's, with the left button moved from pan to
+     * orbit: a pan slides the surface out through its own axes, which reads
+     * as broken, and orbiting is what a reader reaches for. The right button
+     * keeps the library's orbit and its double-click, which snaps to the face
+     * clicked or back to the start.
+     */
+    ImGui::TextDisabled("Drag to rotate \u00b7 scroll to zoom \u00b7 "
+                        "right double-click a face to look straight at it, "
+                        "elsewhere to reset");
+    size.y = std::max(size.y - ImGui::GetTextLineHeightWithSpacing(), 80.0f);
     if (ImPlot3D::BeginPlot("##surface", size,
-            ImPlot3DFlags_NoTitle | ImPlot3DFlags_NoLegend)) {
+            ImPlot3DFlags_NoTitle | ImPlot3DFlags_NoLegend
+                | ImPlot3DFlags_NoPan)) {
+        if (auto* current = ImPlot3D::GetCurrentPlot();
+            current != nullptr && current->Held
+            && ImGui::IsMouseDown(ImGuiMouseButton_Left)
+            && !current->IsRotationLocked()) {
+            const ImVec2 delta = ImGui::GetIO().MouseDelta;
+            if (delta.x != 0.0f || delta.y != 0.0f)
+                current->Rotation = orbit_surface(current->Rotation, delta);
+        }
         ImPlot3D::SetupAxis(ImAxis3D_X, plot.x_title);
         ImPlot3D::SetupAxis(ImAxis3D_Y, plot.y_title);
         ImPlot3D::SetupAxis(ImAxis3D_Z, "Volatility");

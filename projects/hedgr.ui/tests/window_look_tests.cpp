@@ -31,6 +31,8 @@
 #include "imgui_internal.h"
 #include "implot.h"
 #include "implot_internal.h"
+#include "implot3d.h"
+#include "implot3d_internal.h"
 #include "software_raster.hpp"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
@@ -1280,5 +1282,43 @@ TEST_CASE("live surface capture", "[.live-surface-capture]") {
             CHECK(raster.write_ppm(std::filesystem::path(out)
                 / std::format("{}-{}.ppm", name, views[static_cast<std::size_t>(view)])));
         }
+    }
+}
+
+TEST_CASE("a left drag on the surface turns it and does not slide it",
+    "[surface][window][orbit]") {
+    /*
+     * ImPlot3D pans on a left drag, which slides the surface out through its
+     * own axes. The window turns the left drag into an orbit: the view turns,
+     * and every axis keeps the range it had.
+     */
+    surface_fixture fixture;
+    for (int i = 0; i < 3; ++i)
+        fixture.draw();
+    REQUIRE(ImPlot3D::GImPlot3D->Plots.GetBufSize() == 1);
+    const ImPlot3DPlot& plot = *ImPlot3D::GImPlot3D->Plots.GetByIndex(0);
+    const ImVec2 centre = plot.PlotRect.GetCenter();
+    const auto rotation = plot.Rotation;
+    const std::array ranges{plot.Axes[0].Range, plot.Axes[1].Range,
+        plot.Axes[2].Range};
+
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(centre.x, centre.y);
+    fixture.draw();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    fixture.draw();
+    for (int step = 1; step <= 6; ++step) {
+        io.AddMousePosEvent(centre.x + 15.0f * static_cast<float>(step),
+            centre.y + 4.0f * static_cast<float>(step));
+        fixture.draw();
+    }
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    fixture.draw();
+
+    CHECK_FALSE(plot.Rotation == rotation);
+    for (int axis = 0; axis < 3; ++axis) {
+        INFO("axis " << axis);
+        CHECK(plot.Axes[axis].Range.Min == ranges[static_cast<std::size_t>(axis)].Min);
+        CHECK(plot.Axes[axis].Range.Max == ranges[static_cast<std::size_t>(axis)].Max);
     }
 }

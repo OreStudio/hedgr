@@ -267,3 +267,27 @@ TEST_CASE("a normal volatility type is known in any case", "[surface][format]") 
     CHECK_FALSE(render::is_normal_volatility("lognormal"));
     CHECK_FALSE(render::is_normal_volatility(""));
 }
+
+TEST_CASE("a sideways drag orbits the surface about its vertical axis",
+    "[surface][plot][orbit]") {
+    /*
+     * The box's up direction is what keeps volatility pointing up while the
+     * reader walks round the surface: a drag across must leave it where it
+     * was, and a drag up or down must tilt it.
+     */
+    const ImPlot3DQuat start(0.3, ImPlot3DPoint(1.0, 0.0, 0.0));
+    const auto up_of = [](const ImPlot3DQuat& q) {
+        return q * ImPlot3DPoint(0.0, 0.0, 1.0);
+    };
+    const auto before = up_of(start);
+
+    const auto across = render::orbit_surface(start, ImVec2(40.0f, 0.0f));
+    const auto after_across = up_of(across);
+    CHECK(after_across.x == Catch::Approx(before.x).margin(1e-5));
+    CHECK(after_across.y == Catch::Approx(before.y).margin(1e-5));
+    CHECK(after_across.z == Catch::Approx(before.z).margin(1e-5));
+    CHECK_FALSE(across == start);
+
+    const auto tilted = render::orbit_surface(start, ImVec2(0.0f, 40.0f));
+    CHECK(up_of(tilted).z != Catch::Approx(before.z).margin(1e-3));
+}
