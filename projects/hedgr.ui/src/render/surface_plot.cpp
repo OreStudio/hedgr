@@ -251,4 +251,58 @@ std::string short_strike_label(std::string_view name) {
     return std::string{parts[3]} + "\u0394" + (parts[2] == "Put" ? "P" : "C");
 }
 
+namespace {
+
+/** @brief The extent on screen of a box of @p scale at one pixel a unit. */
+ImVec2 seen_extent(const ImPlot3DPoint& scale, const ImPlot3DQuat& rotation) {
+    double width = 0.0;
+    double height = 0.0;
+    for (int corner = 0; corner < 8; ++corner) {
+        const ImPlot3DPoint at((corner & 1 ? 0.5 : -0.5) * scale.x,
+            (corner & 2 ? 0.5 : -0.5) * scale.y,
+            (corner & 4 ? 0.5 : -0.5) * scale.z);
+        const auto seen = rotation * at;
+        width = std::max(width, 2.0 * std::abs(seen.x));
+        height = std::max(height, 2.0 * std::abs(seen.y));
+    }
+    return {static_cast<float>(width), static_cast<float>(height)};
+}
+
+}
+
+surface_box fit_surface_box(ImVec2 area, const ImPlot3DQuat& rotation) {
+    surface_box box;
+    if (area.x <= 0.0f || area.y <= 0.0f)
+        return box;
+
+    /*
+     * The floor's length whose box, seen at the rotation, is the shape of the
+     * area - a longer floor also lifts the box's far edge, so the shape is
+     * found by looking rather than by the area's ratio alone. A tall area
+     * keeps the cube, and the floor stops at 3.5 times the height so a very
+     * wide window does not flatten the surface into a strip.
+     */
+    constexpr double longest = 3.5;
+    const double wanted = static_cast<double>(area.x / area.y);
+    double floor = 1.0;
+    for (double trial = 1.0; trial <= longest + 1e-9; trial += 0.05) {
+        const auto seen = seen_extent({trial, trial, 1.0}, rotation);
+        if (seen.y <= 0.0f || seen.x / seen.y > wanted)
+            break;
+        floor = trial;
+    }
+    box.scale = ImPlot3DPoint(floor, floor, 1.0);
+
+    const auto seen = seen_extent(box.scale, rotation);
+    if (seen.x <= 0.0f || seen.y <= 0.0f)
+        return box;
+    /* The tick labels and axis titles sit outside the box. */
+    constexpr double filled = 0.82;
+    const double fits = std::min(filled * area.x / seen.x,
+        filled * area.y / seen.y);
+    const double library = std::min(area.x, area.y) / 1.8;
+    box.view_factor = static_cast<float>(fits / library);
+    return box;
+}
+
 }

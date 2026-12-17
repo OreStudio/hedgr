@@ -94,14 +94,31 @@ void draw_surface(surface_plot& plot, const surface_plot_key& key,
     if (ImPlot3D::BeginPlot("##surface", size,
             ImPlot3DFlags_NoTitle | ImPlot3DFlags_NoLegend
                 | ImPlot3DFlags_NoPan)) {
-        if (auto* current = ImPlot3D::GetCurrentPlot();
-            current != nullptr && current->Held
+        if (auto* held = ImPlot3D::GetCurrentPlot();
+            held != nullptr && held->Held
             && ImGui::IsMouseDown(ImGuiMouseButton_Left)
-            && !current->IsRotationLocked()) {
+            && !held->IsRotationLocked()) {
             const ImVec2 delta = ImGui::GetIO().MouseDelta;
             if (delta.x != 0.0f || delta.y != 0.0f)
-                current->Rotation = orbit_surface(current->Rotation, delta);
+                held->Rotation = orbit_surface(held->Rotation, delta);
         }
+        /*
+         * A little lower than the library's 23 degrees: from above, the
+         * floor's depth takes the window's height, and a surface is read
+         * across its strikes and down its expiries, which a lower eye sees
+         * wider.
+         */
+        constexpr double elevation = 18.0;
+        constexpr double azimuth = -45.0;
+        ImPlot3D::SetupBoxInitialRotation(elevation, azimuth);
+        ImPlot3D::SetupBoxRotation(elevation, azimuth, false,
+            ImPlot3DCond_Once);
+        const auto* current = ImPlot3D::GetCurrentPlot();
+        const auto box = fit_surface_box(size,
+            current != nullptr ? current->InitialRotation : ImPlot3DQuat());
+        ImPlot3D::SetupBoxScale(box.scale.x, box.scale.y, box.scale.z);
+        ImPlot3D::PushStyleVar(ImPlot3DStyleVar_ViewScaleFactor,
+            box.view_factor);
         ImPlot3D::SetupAxis(ImAxis3D_X, plot.x_title);
         ImPlot3D::SetupAxis(ImAxis3D_Y, plot.y_title);
         ImPlot3D::SetupAxis(ImAxis3D_Z, "Volatility");
@@ -118,6 +135,7 @@ void draw_surface(surface_plot& plot, const surface_plot_key& key,
             static_cast<int>(plot.y_count), plot.low, plot.high);
         ImPlot3D::PopColormap();
         ImPlot3D::EndPlot();
+        ImPlot3D::PopStyleVar();
     }
 }
 

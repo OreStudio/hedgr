@@ -1261,26 +1261,35 @@ TEST_CASE("live surface capture", "[.live-surface-capture]") {
                 .volatility_type = head[4], .shift = std::stod(head[5])});
 
         hedgr::ui::icon::load_ui_fonts(15.0f);
-        ImGui::GetIO().DisplaySize = ImVec2(1000.0f, 700.0f);
-        hedgr::testing::software_raster raster(1000, 700);
-        for (int view = 0; view < 3; ++view) {
-            fixture.state.surface_view_mode = view;
+        ImGui::GetIO().DisplaySize = ImVec2(1800.0f, 950.0f);
+        hedgr::testing::software_raster raster(1800, 950);
+        for (int view = 0; view < 4; ++view) {
+            /* The fourth is the surface in a wide window, as on a desk. */
+            const bool wide = view == 3;
+            fixture.state.surface_view_mode = wide ? 0 : view;
             for (int i = 0; i < 4; ++i) {
                 auto input = fixture.desk.input();
                 input.wall_now_ns = newest_at_ns;
-                hedgr::testing::frame([&] {
-                    render::render_vol_surface(window, input, fixture.state,
-                        fixture.status, fixture.lock);
-                });
+                hedgr::ui::theme::begin_frame_with_tab_font();
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+                ImGui::SetNextWindowSize(wide ? ImVec2(1800.0f, 950.0f)
+                                              : ImVec2(1000.0f, 700.0f));
+                ImGui::Begin("frame");
+                render::render_vol_surface(window, input, fixture.state,
+                    fixture.status, fixture.lock);
+                ImGui::End();
+                ImGui::Render();
                 raster.update_textures();
             }
+            static constexpr std::array<const char*, 4> views{"surface",
+                "grid", "smile", "wide"};
+            const auto file = std::filesystem::path(out)
+                / std::format("{}-{}.ppm", name,
+                    views[static_cast<std::size_t>(view)]);
             raster.draw(*ImGui::GetDrawData(),
                 ImGui::ColorConvertFloat4ToU32(
                     ImGui::GetStyleColorVec4(ImGuiCol_WindowBg)));
-            static constexpr std::array<const char*, 3> views{"surface",
-                "grid", "smile"};
-            CHECK(raster.write_ppm(std::filesystem::path(out)
-                / std::format("{}-{}.ppm", name, views[static_cast<std::size_t>(view)])));
+            CHECK(raster.write_ppm(file));
         }
     }
 }

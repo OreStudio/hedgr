@@ -164,6 +164,31 @@ HEDGR_UI_EXPORT int format_volatility(double value, char* buffer, int size,
 [[nodiscard]] HEDGR_UI_EXPORT ImPlot3DQuat orbit_surface(
     const ImPlot3DQuat& rotation, ImVec2 delta);
 
+/** @brief The shape of the box a surface is drawn in, and how large. */
+struct surface_box final {
+    /** @brief The box's size along strike, expiry and volatility. */
+    ImPlot3DPoint scale{1.0, 1.0, 1.0};
+
+    /** @brief ImPlot3D's ViewScaleFactor that fills the area with it. */
+    float view_factor = 1.0f;
+};
+
+/**
+ * @brief The box a surface is drawn in, for a plot area of @p area pixels,
+ * seen at @p rotation.
+ *
+ * ImPlot3D sizes a unit cube to the area's shorter side, leaving room for any
+ * rotation, so a wide window draws a tall cube with empty space either side.
+ * A wide area instead gets a box whose floor - strikes and expiries - is
+ * stretched in step with the area's shape, up to a limit, while volatility
+ * keeps its height. The box is then sized so that, seen at @p rotation, its
+ * corners fill the area less a margin for the axis labels. The window passes
+ * the plot's starting rotation, so the size holds still while a reader
+ * turns the box.
+ */
+[[nodiscard]] HEDGR_UI_EXPORT surface_box fit_surface_box(ImVec2 area,
+    const ImPlot3DQuat& rotation);
+
 /**
  * @brief A strike's name as a desk writes it on an axis: "DEL/PaSpot/Put/25"
  * is "25\u0394P", a call "25\u0394C". The delta type is left out because the
